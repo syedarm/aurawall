@@ -71,10 +71,11 @@ from aurawall.ui.widgets import KpiCard, ResponsiveFlowLayout, WallpaperCard
 
 
 class LibraryPage(QWidget):
-    """Lively-style My Library page with Search, Filter Pills, KPI Strip, and Sectioned Flow Grids."""
+    """NOVA / Lively My Library page with Search, Filter Pills, Favorites, Collections, KPI Strip & Grid."""
 
     apply_requested = Signal(object)
     customize_requested = Signal(object)
+    details_requested = Signal(object)
     export_requested = Signal(object)
     remove_requested = Signal(object)
     target_pill_clicked = Signal()
@@ -85,16 +86,18 @@ class LibraryPage(QWidget):
         manager: WallpaperManager,
         thumbs: ThumbnailService,
         platform_info: PlatformInfo,
+        db=None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self.manager = manager
         self.thumbs = thumbs
         self.platform_info = platform_info
+        self.db = db
         self._items: list[WallpaperItem] = []
         self._cards: dict[str, WallpaperCard] = {}
         self._selected_type = "all"
-        self._selected_scope = "all"  # "all" | "builtin" | "custom"
+        self._selected_scope = "all"  # "all" | "builtin" | "custom" | "favorites"
         self._target_monitor_text = "All Displays"
         self._metrics = SystemMetricsProvider()
 
@@ -189,11 +192,11 @@ class LibraryPage(QWidget):
         title_col.addWidget(sub)
         title_row.addLayout(title_col, stretch=1)
 
-        # Scope tabs (All / Built-in Gallery / My Wallpapers)
+        # Scope tabs (All / Built-in Gallery / My Wallpapers / Favorites)
         self._scope_group = QButtonGroup(self)
         self._scope_group.setExclusive(True)
         self._scope_btns: dict[str, QPushButton] = {}
-        for skey, slabel in [("all", "All"), ("builtin", "Gallery"), ("custom", "My Wallpapers")]:
+        for skey, slabel in [("all", "All"), ("builtin", "Gallery"), ("custom", "My Wallpapers"), ("favorites", "Favorites")]:
             sb = QPushButton(slabel)
             sb.setCheckable(True)
             sb.setFixedHeight(30)
@@ -308,9 +311,12 @@ class LibraryPage(QWidget):
         self._items = items
         builtin_cnt = sum(1 for i in items if i.builtin)
         custom_cnt = sum(1 for i in items if not i.builtin)
+        fav_cnt = len(self.db.favorite_ids()) if self.db is not None else 0
         self._scope_btns["all"].setText(f"All ({len(items)})")
         self._scope_btns["builtin"].setText(f"Gallery ({builtin_cnt})")
         self._scope_btns["custom"].setText(f"My Wallpapers ({custom_cnt})")
+        if "favorites" in self._scope_btns:
+            self._scope_btns["favorites"].setText(f"Favorites ({fav_cnt})")
         self._rebuild_grid()
         self.refresh_kpis()
 
@@ -390,6 +396,7 @@ class LibraryPage(QWidget):
         self._cards.clear()
 
         query = self.search_edit.text().strip().lower()
+        fav_ids = self.db.favorite_ids() if (self.db is not None and self._selected_scope == "favorites") else set()
         filtered = []
         for it in self._items:
             if self._selected_type != "all" and it.wallpaper_type.value != self._selected_type:
@@ -398,7 +405,9 @@ class LibraryPage(QWidget):
                 continue
             if self._selected_scope == "custom" and it.builtin:
                 continue
-            if query and query not in it.title.lower() and query not in it.description.lower():
+            if self._selected_scope == "favorites" and it.id not in fav_ids:
+                continue
+            if query and query not in it.title.lower() and query not in it.description.lower() and not any(query in t.lower() for t in it.tags):
                 continue
             filtered.append(it)
 
@@ -424,6 +433,7 @@ class LibraryPage(QWidget):
         card = WallpaperCard(item=item, has_properties=has_props)
         card.clicked.connect(self.apply_requested.emit)
         card.customize_requested.connect(self.customize_requested.emit)
+        card.details_requested.connect(self.details_requested.emit)
         card.export_requested.connect(self.export_requested.emit)
         card.remove_requested.connect(self.remove_requested.emit)
         pm = self.thumbs.get_or_request(item)
@@ -1264,6 +1274,43 @@ class SettingsPage(QWidget):
         ssl.addWidget(btn_ss_preview)
         vbox.addWidget(ss_box)
 
+        # Rendering Mode (Auto / Hardware / Software / Low-Resource for GT 730 / Nouveau)
+        rend_box = QGroupBox("Rendering Backend & Compatibility Diagnostics")
+        rl = QVBoxLayout(rend_box)
+        rl.setSpacing(10)
+        mode_row = QHBoxLayout()
+        mode_row.addWidget(QLabel("Rendering Mode (takes effect on restart):"))
+        mode_combo = QComboBox()
+        for k, lbl in [
+            ("auto", "Automatic (Recommended)"),
+            ("hardware", "Hardware Accelerated (OpenGL / WebGL)"),
+            ("software", "Software Fallback (CPU / llvmpipe)"),
+            ("low_resource", "Low-Resource Mode (GT 730 / Older GPUs)"),
+        ]:
+            mode_combo.addItem(lbl, k)
+        midx = mode_combo.findData(config.render_mode)
+        mode_combo.setCurrentIndex(max(0, midx))
+        mode_combo.currentIndexChanged.connect(
+            lambda: self.manager.set_rule("render_mode", str(mode_combo.currentData()))
+        )
+        mode_row.addWidget(mode_combo, stretch=1)
+        rl.addLayout(mode_row)
+
+        diag_row = QHBoxLayout()
+        self._diag_lbl = QLabel("Click 'Run System Audit' to inspect GPU, OpenGL, GStreamer & DE integration.")
+        self._diag_lbl.setWordWrap(True)
+        self._diag_lbl.setFont(make_font(8.5))
+        self._diag_lbl.setStyleSheet(f"color: {TOKENS['text_secondary']};")
+        btn_audit = QPushButton("Run System Audit")
+        btn_audit.clicked.connect(self._run_audit)
+        btn_export_md = QPushButton("Save Report .md")
+        btn_export_md.clicked.connect(self._export_audit_md)
+        diag_row.addWidget(self._diag_lbl, stretch=1)
+        diag_row.addWidget(btn_audit)
+        diag_row.addWidget(btn_export_md)
+        rl.addLayout(diag_row)
+        vbox.addWidget(rend_box)
+
         # Cache Management
         cache_box = QGroupBox("Thumbnail Cache & Storage")
         cl = QHBoxLayout(cache_box)
@@ -1312,3 +1359,28 @@ class SettingsPage(QWidget):
     def _clear_cache(self) -> None:
         self.thumbs.clear_cache()
         self._update_cache_label()
+
+    def _run_audit(self) -> None:
+        from aurawall.diagnostics import run_system_audit
+
+        rep = run_system_audit()
+        summary_lines = [
+            f"OS: {rep.distro} ({rep.session_type}) • DE: {rep.desktop_env} / {rep.window_manager}",
+            f"GPU: {rep.gpu_summary} • GL: {rep.opengl_renderer} • Recommended: {rep.recommended_render_mode}",
+        ]
+        for e in rep.entries:
+            summary_lines.append(f"[{e.status}] {e.feature}: {e.detail}")
+        self._diag_lbl.setText("\n".join(summary_lines))
+
+    def _export_audit_md(self) -> None:
+        from aurawall.diagnostics import run_system_audit
+
+        rep = run_system_audit()
+        out_path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Save Compatibility Report",
+            str(Path.home() / "nova-compatibility-report.md"),
+            "Markdown (*.md)",
+        )
+        if out_path:
+            Path(out_path).write_text(rep.to_markdown(), encoding="utf-8")

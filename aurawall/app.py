@@ -17,10 +17,13 @@ from PySide6.QtWidgets import QApplication, QSystemTrayIcon
 
 from aurawall.backends import create_embedder
 from aurawall.config import load_all_wallpapers, load_config, save_config
+from aurawall.database import LibraryDatabase
+from aurawall.diagnostics import apply_render_mode_env
 from aurawall.ipc import SingleInstanceServer, send_ipc_command
 from aurawall.platform_utils import detect_platform
 from aurawall.renderer.manager import WallpaperManager
 from aurawall.renderer.screensaver import ScreensaverController
+from aurawall.scheduler import WallpaperScheduler
 from aurawall.ui.main_window import MainWindow
 from aurawall.ui.theme import make_font
 from aurawall.ui.tray import AuraTrayIcon
@@ -104,19 +107,21 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="[%(levelname)s] %(name)s: %(message)s")
     args = parse_cli_args(sys.argv[1:] if argv is None else argv)
 
+    config = load_config()
+    apply_render_mode_env(config.render_mode)
+
     QGuiApplication.setHighDpiScaleFactorRoundingPolicy(
         Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
     )
     app = QApplication(sys.argv)
-    app.setApplicationName("AuraWall")
+    app.setApplicationName("NOVA Wallpaper")
     app.setFont(make_font(9.5))
     _apply_dark_palette(app)
 
-    # If AuraWall is already running in background, forward command instead of duplicating
+    # If NOVA/AuraWall is already running in background, forward command instead of duplicating
     if _forward_to_running_instance(args):
         return 0
 
-    config = load_config()
     if args.stop or args.quit:
         config.active_wallpapers.clear()
         save_config(config)
@@ -128,10 +133,18 @@ def main(argv: list[str] | None = None) -> int:
 
     platform_info = detect_platform()
     embedder = create_embedder(platform_info)
+    db = LibraryDatabase()
     manager = WallpaperManager(embedder=embedder, config=config)
+    scheduler = WallpaperScheduler(config=config, db=db)
     screensaver = ScreensaverController(manager=manager)
 
-    window = MainWindow(manager=manager, config=config, platform_info=platform_info)
+    window = MainWindow(
+        manager=manager,
+        config=config,
+        platform_info=platform_info,
+        db=db,
+        scheduler=scheduler,
+    )
     tray = AuraTrayIcon(parent=window)
     ipc = SingleInstanceServer(parent=window)
     ipc.start()
@@ -153,6 +166,7 @@ def main(argv: list[str] | None = None) -> int:
             screensaver.start(target)
 
     def quit_app() -> None:
+        scheduler.stop()
         screensaver.stop()
         ipc.stop()
         manager.shutdown()

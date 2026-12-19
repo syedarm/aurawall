@@ -1,0 +1,9 @@
+{
+  "AppVersion": "1.0.0",
+  "Title": "Neon Orbital 3D (GLSL)",
+  "Desc": "GPU-accelerated 3D raymarched/shader wave tunnel with mouse parallax & audio reactivity.",
+  "Author": "NOVA Wallpaper",
+  "FileName": "index.html",
+  "Type": 1,
+  "Arguments": "--audio"
+}

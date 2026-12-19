@@ -193,6 +193,52 @@ def _draw_fluid_particles_thumb(p: QPainter) -> None:
         p.drawEllipse(QRect(x - 3, y - 3, 6, 6))
 
 
+def _draw_neon_3d_thumb(p: QPainter) -> None:
+    p.fillRect(0, 0, THUMB_W, THUMB_H, QColor("#070912"))
+    for i, (r, col) in enumerate([(110, "#38BDF8"), (82, "#A78BFA"), (56, "#00F5D4"), (32, "#FF2A85")]):
+        p.setPen(QPen(QColor(col), 2.5))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawEllipse(THUMB_W // 2 - r, THUMB_H // 2 - r // 2 - i * 3, r * 2, r)
+
+
+def _draw_solar_horizon_thumb(p: QPainter) -> None:
+    g = QLinearGradient(0, 0, 0, THUMB_H * 0.78)
+    g.setColorAt(0.0, QColor("#24163D"))
+    g.setColorAt(1.0, QColor("#E85D75"))
+    p.fillRect(0, 0, THUMB_W, THUMB_H, g)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor("#FFBE0B"))
+    p.drawEllipse(THUMB_W // 2 - 36, THUMB_H // 2 - 32, 72, 72)
+    path = QPainterPath()
+    path.moveTo(0, THUMB_H)
+    path.lineTo(0, THUMB_H * 0.72)
+    path.lineTo(THUMB_W * 0.3, THUMB_H * 0.58)
+    path.lineTo(THUMB_W * 0.62, THUMB_H * 0.70)
+    path.lineTo(THUMB_W * 0.85, THUMB_H * 0.55)
+    path.lineTo(THUMB_W, THUMB_H * 0.68)
+    path.lineTo(THUMB_W, THUMB_H)
+    path.closeSubpath()
+    p.setBrush(QColor("#160D26"))
+    p.drawPath(path)
+
+
+def _draw_cyberpunk_rain_thumb(p: QPainter) -> None:
+    g = QLinearGradient(0, 0, 0, THUMB_H)
+    g.setColorAt(0.0, QColor("#070412"))
+    g.setColorAt(1.0, QColor("#190B2E"))
+    p.fillRect(0, 0, THUMB_W, THUMB_H, g)
+    rng = random.Random(12)
+    for i in range(12):
+        bh = rng.randint(60, 140)
+        bx = 16 + i * 38
+        p.fillRect(bx, THUMB_H - 45 - bh, 28, bh, QColor("#0E0B1A"))
+        p.fillRect(bx + 5, THUMB_H - 35 - bh, 12, 4, QColor("#FF2A85" if i % 2 == 0 else "#00F5D4"))
+    p.setPen(QPen(QColor(0, 245, 212, 130), 1))
+    for _ in range(36):
+        rx, ry = rng.randint(0, THUMB_W), rng.randint(0, THUMB_H)
+        p.drawLine(rx, ry, rx - 3, ry + 14)
+
+
 def _draw_generic_thumb(p: QPainter, item: WallpaperItem) -> None:
     palette_map = {
         WallpaperType.VIDEO: ("#171E30", "#2A1F42", "#38BDF8"),
@@ -299,6 +345,12 @@ def render_qimage_sync(item: WallpaperItem) -> QImage:
         _draw_system_hud_thumb(painter)
     elif item.id == "builtin:fluid_particles":
         _draw_fluid_particles_thumb(painter)
+    elif item.id == "builtin:neon_orbital_3d":
+        _draw_neon_3d_thumb(painter)
+    elif item.id == "builtin:solar_horizon":
+        _draw_solar_horizon_thumb(painter)
+    elif item.id == "builtin:cyberpunk_rain":
+        _draw_cyberpunk_rain_thumb(painter)
     else:
         _draw_generic_thumb(painter, item)
 

@@ -1,59 +1,53 @@
-# AuraWall — Cross-Platform Live Wallpaper Engine
+# NOVA Wallpaper (AuraWall) — Cross-Platform & Kali Linux Wallpaper Engine
 
-AuraWall is a lightweight, open-source, **Lively Wallpaper-compatible** live wallpaper software built for **Windows 10/11**, **Kali Linux (XFCE)**, **Ubuntu (GNOME Xorg / Wayland)**, and **Linux Mint (Cinnamon)**.
+**NOVA Wallpaper** (`aurawall` / `nova-wallpaper`) is a next-generation desktop live wallpaper ecosystem engineered for **Kali Linux (XFCE)**, **Linux Mint (Cinnamon)**, **Ubuntu (GNOME Xorg / Wayland)**, **Debian / Fedora / Arch**, and **Windows 10/11**.
 
-## Features
-- **All Lively Wallpaper Media Types**:
-  - **Videos**: `.mp4`, `.webm`, `.mkv`, `.avi`, `.mov`, `.m4v`, `.wmv` with looping, volume, speed, and scaling (`Fill`, `Fit`, `Stretch`).
-  - **Animated GIF / WebP & Static Images**: `.gif`, `.webp`, `.png`, `.jpg`, `.jpeg`, `.bmp`.
-  - **HTML5 / WebGL / GLSL Shaders**: Local HTML apps plus 4 built-in customizable scenes (*Matrix Rain*, *Aurora Waves*, *Cyber Grid*, *Audio & System HUD*).
-  - **Web URLs, YouTube & Shadertoy**: Set any webpage, YouTube video link, or Shadertoy URL as a live wallpaper.
-  - **Drag & Drop + `.zip` / `.lively` Import & Export**: Drop local media, folders, URLs, or Lively `.zip` packages directly onto the window.
-- **Full `LivelyInfo.json` & `LivelyProperties.json` Customization**:
-  - Auto-generates live customization menus (`slider`, `color`, `checkbox`, `dropdown`, `folderDropdown`, `textbox`, `button`, `label`) and calls `livelyPropertyListener(name, val)` in real time.
-- **System Telemetry & Audio Reactivity**:
-  - Pushes `livelySystemInformation` (CPU %, RAM, network stats) and 128-bin `livelyAudioListener` loopback audio spectrum to interactive wallpapers.
-- **Multi-Monitor Layouts & Picture Adjustments**:
-  - **Per Display**, **Duplicate**, and **Span Across All Monitors** layouts.
-  - Live **Brightness**, **Contrast**, **Saturation**, **Hue Rotate**, and **Blur** adjustments, plus desktop **Mouse Interaction** toggle.
-- **Smart Performance & Power Rules**:
-  - Auto-pause on **Fullscreen Apps/Games**, **Maximized Windows**, **Battery Power**, and **Remote Desktop / SSH** sessions.
-- **OS-Native Desktop Embedding**:
-  - **Windows**: `Progman` / `WorkerW` embedding (Win10 & Win11 24H2-aware) with exact multi-monitor physical DPI bounds.
-  - **Linux (Kali / Ubuntu / Mint)**: X11 `_NET_WM_WINDOW_TYPE_DESKTOP` + `xprop`/`wmctrl` desktop-layer placement, input passthrough, and Wayland fallback.
+## Key Capabilities
+- **8 Built-in Interactive & 3D Scenes** (all customizable live via `LivelyProperties.json`):
+  - *Neon Orbital 3D (GLSL)*, *Solar Horizon (Dynamic Day/Night)*, *Cyberpunk Neon Rain*, *Fluids & Particles*, *Audio & System HUD*, *Matrix Rain*, *Aurora Waves*, *Cyber Grid*.
+- **All Wallpaper Formats**:
+  - **Static**: `.jpg`, `.jpeg`, `.png`, `.webp`, `.avif` (with native DE adapters for XFCE, Cinnamon, GNOME, MATE, KDE Plasma + `feh`).
+  - **Video & GIF**: `.mp4`, `.webm`, `.mkv`, `.avi`, `.mov`, `.gif` with looping, speed, volume, scaling (`Fill`/`Fit`/`Stretch`), and `ffprobe` metadata.
+  - **Web / Shader / URLs**: Local HTML5/WebGL, YouTube, Shadertoy URLs, and Lively `.zip`/`.lively` packages.
+- **Online Discover & Download Manager**: Search Wallhaven (SFW) by category, resolution (`1080p+`/`4K+`), and sorting with attribution/license preservation.
+- **NOVA Wallpaper Studio**: Visual composer combining backdrops (gradient/image/video), particle systems (`constellation`/`fireflies`/`snow`/`rain`), HUD clock/date, and mouse glow.
+- **SQLite Library & Scheduler**: Favorites, Collections, Recently Used, dominant color/resolution/FPS extraction, broken-file detection, and Day-Phase / HH:MM / Interval scheduling.
+- **Continuous Background Engine & Screensaver**: Single-instance `QLocalServer` IPC, detached Linux launcher, idle Screensaver mode, auto-pause on fullscreen/maximized/battery/remote desktop, and selectable GPU/Software/Low-Resource rendering modes.
 
-## Quick Start (Windows)
-```powershell
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe main.py
-```
+---
 
-Build standalone `.exe`:
-```powershell
-.\packaging\build_windows.ps1
-```
+## Kali Linux Setup & Validation (User-Space, Non-Root)
 
-## Quick Start (Kali Linux, Ubuntu, Linux Mint)
+1. **Run the System Audit first** (non-destructive, inspects XFCE, GPU/OpenGL, Vulkan, GStreamer, RAM/disk):
 ```bash
-chmod +x packaging/install_linux.sh
-./packaging/install_linux.sh
-aurawall
+git clone https://github.com/syedarm/aurawall.git
+cd aurawall
+chmod +x packaging/*.sh
+./packaging/kali-system-diagnostic.sh
+cat kali-compatibility-report.md
 ```
 
-Or build a `.deb` package:
+2. **Check dependencies & install cleanly under `~/.local/`** (backs up your existing XFCE backdrop, never modifies Kali apt repos or requires `sudo` to run the GUI):
 ```bash
-chmod +x packaging/build_linux_deb.sh
-./packaging/build_linux_deb.sh
-sudo apt install ./dist/deb/aurawall_1.0.0_all.deb
+./packaging/kali-dependency-check.sh
+./packaging/kali-install.sh
+nova-wallpaper
 ```
 
-## CLI Flags
+3. **Uninstall safely** (restores backed-up XFCE backdrop settings):
 ```bash
-aurawall --apply "builtin:matrix_rain" --setprop rainColor=#00F5D4 --setprop speed=3
-aurawall --minimized
-aurawall --pause
-aurawall --stop
+./packaging/kali-uninstall.sh
 ```
 
-> **Ubuntu Wayland Note:** GNOME on Wayland restricts third-party apps from rendering behind desktop icons. On Ubuntu, select **"Ubuntu on Xorg"** at the login screen for full behind-icons desktop embedding. Kali Linux (XFCE) and Linux Mint (Cinnamon) use X11 by default.
+> **Ubuntu Wayland Note:** GNOME on Wayland blocks third-party desktop-layer animated windows. Static wallpapers are applied natively via `gsettings`; select **"Ubuntu on Xorg"** at login (or use XFCE/KDE/Cinnamon on X11) for live desktop mode.
+
+---
+
+## CLI Commands
+```bash
+nova-wallpaper                          # Open Control Panel (or wake running background engine)
+nova-wallpaper --minimized              # Start in background
+nova-wallpaper --apply builtin:neon_orbital_3d
+nova-wallpaper --screensaver            # Preview fullscreen screensaver
+nova-wallpaper --pause / --resume / --stop / --quit
+```

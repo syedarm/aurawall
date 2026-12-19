@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<style>
+  html, body { margin: 0; padding: 0; overflow: hidden; background: #070b14; width: 100%; height: 100%; font-family: sans-serif; }
+  canvas { display: block; width: 100%; height: 100%; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+let cfg = { timeMode: 0, showClock: true, cloudSpeed: 1.0 };
+let t = 0;
+
+function livelyPropertyListener(name, val) { cfg[name] = val; }
+
+function resize() { canvas.width = window.innerWidth; canvas.height = window.innerHeight; }
+window.addEventListener('resize', resize);
+resize();
+
+function getHour() {
+  const m = Number(cfg.timeMode || 0);
+  if (m === 1) return 6.2;
+  if (m === 2) return 13.0;
+  if (m === 3) return 18.4;
+  if (m === 4) return 23.0;
+  const d = new Date();
+  return d.getHours() + d.getMinutes() / 60;
+}
+
+function getSkyPalette(hour) {
+  if (hour >= 5 && hour < 8) return { top: '#1e2749', bot: '#ff9a76', sun: '#ffd166', stars: 0.25, mtn: '#1b1d36' };
+  if (hour >= 8 && hour < 17) return { top: '#134e7a', bot: '#56b4e9', sun: '#fff3b0', stars: 0.0, mtn: '#132a3e' };
+  if (hour >= 17 && hour < 20) return { top: '#24163d', bot: '#e85d75', sun: '#ff9e00', stars: 0.4, mtn: '#160d26' };
+  return { top: '#050812', bot: '#121b33', sun: '#dce6ff', stars: 0.9, mtn: '#090e1c' };
+}
+
+function draw() {
+  if (window.__aurawallPaused) {
+    setTimeout(() => requestAnimationFrame(draw), 250);
+    return;
+  }
+  t += 0.35 * Number(cfg.cloudSpeed || 1.0);
+  const w = canvas.width, h = canvas.height;
+  const hr = getHour();
+  const pal = getSkyPalette(hr);
+
+  const g = ctx.createLinearGradient(0, 0, 0, h * 0.78);
+  g.addColorStop(0, pal.top);
+  g.addColorStop(1, pal.bot);
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, w, h);
+
+  if (pal.stars > 0) {
+    ctx.fillStyle = `rgba(255,255,255,${pal.stars})`;
+    for (let i = 0; i < 65; i++) {
+      const sx = ((i * 197) % w);
+      const sy = ((i * 113) % (h * 0.55));
+      ctx.fillRect(sx, sy, 2, 2);
+    }
+  }
+
+  // Sun / Moon arc
+  const norm = ((hr - 6 + 24) % 24) / 24;
+  const sunX = w * (0.15 + 0.7 * ((hr % 12) / 12));
+  const sunY = h * (0.55 - Math.sin(Math.PI * ((hr % 12) / 12)) * 0.32);
+  ctx.fillStyle = pal.sun;
+  ctx.beginPath();
+  ctx.arc(sunX, sunY, 46, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Mountain silhouettes
+  for (let layer = 0; layer < 3; layer++) {
+    ctx.fillStyle = pal.mtn;
+    ctx.globalAlpha = 0.55 + layer * 0.22;
+    ctx.beginPath();
+    const base = h * (0.66 + layer * 0.09);
+    ctx.moveTo(0, h);
+    for (let x = 0; x <= w; x += 36) {
+      const peak = Math.sin(x * 0.004 + layer * 2.1 + t * 0.0005 * layer) * (42 - layer * 8)
+                 + Math.cos(x * 0.011 - layer) * 20;
+      ctx.lineTo(x, base + peak);
+    }
+    ctx.lineTo(w, h);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1.0;
+
+  if (cfg.showClock) {
+    const now = new Date();
+    const txt = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    ctx.fillStyle = 'rgba(255,255,255,0.88)';
+    ctx.font = 'bold 48px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(txt, w / 2, h * 0.22);
+  }
+
+  requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
+</script>
+</body>
+</html>

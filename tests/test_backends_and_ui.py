@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QApplication
 from aurawall.backends.linux_desktop import LinuxDesktopEmbedder
 from aurawall.backends.windows_workerw import WindowsWorkerWEmbedder
 from aurawall.config import discover_builtin_wallpapers
+from aurawall.database import LibraryDatabase
 from aurawall.models import AppConfig, WallpaperItem, WallpaperType
 from aurawall.platform_utils import PlatformInfo
 from aurawall.renderer.manager import WallpaperManager
@@ -95,22 +96,18 @@ def test_fluent_main_window_shell_and_shortcuts(tmp_path: Path, monkeypatch) -> 
     info = PlatformInfo("linux", "kali", "XFCE", "x11")
     embedder = LinuxDesktopEmbedder(info)
     cfg = AppConfig()
+    db = LibraryDatabase(tmp_path / "ui_test.db")
     mgr = WallpaperManager(embedder, cfg)
 
     with patch.object(WallpaperManager, "list_screens", return_value=[]):
-        win = MainWindow(mgr, cfg, info)
-        assert len(win.library) >= 4
-        assert win.stack.count() == 4
+        win = MainWindow(mgr, cfg, info, db=db)
+        assert len(win.library) >= 8
+        assert win.stack.count() == 8
 
         # Switch pages via NavigationRail
-        win._switch_page(1)
-        assert win.stack.currentIndex() == 1
-        win._switch_page(2)
-        assert win.stack.currentIndex() == 2
-        win._switch_page(3)
-        assert win.stack.currentIndex() == 3
-        win._switch_page(0)
-        assert win.stack.currentIndex() == 0
+        for idx in (1, 2, 3, 4, 5, 6, 7, 0):
+            win._switch_page(idx)
+            assert win.stack.currentIndex() == idx
 
         # Toggle pause updates NowPlayingBar
         win.toggle_pause()
@@ -131,4 +128,5 @@ def test_fluent_main_window_shell_and_shortcuts(tmp_path: Path, monkeypatch) -> 
         assert win.isVisible() is False
 
         mgr.shutdown()
+        win.scheduler.stop()
         win.force_close()

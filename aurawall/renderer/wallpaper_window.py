@@ -198,8 +198,12 @@ class WallpaperWindow(QWidget):
                     not self._mouse_interaction,
                 )
                 settings = self._webview.settings()
-                settings.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessFileUrls, True)
-                settings.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, True)
+                is_local = wtype == WallpaperType.WEB
+                settings.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessFileUrls, is_local)
+                settings.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, False)
+                settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanOpenWindows, False)
+                settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanAccessClipboard, False)
+                settings.setAttribute(QWebEngineSettings.WebAttribute.PluginsEnabled, False)
                 settings.setAttribute(QWebEngineSettings.WebAttribute.WebGLEnabled, True)
                 settings.setAttribute(QWebEngineSettings.WebAttribute.Accelerated2dCanvasEnabled, True)
                 settings.setAttribute(QWebEngineSettings.WebAttribute.PlaybackRequiresUserGesture, False)

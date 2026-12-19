@@ -224,6 +224,7 @@ class WallpaperCard(QWidget):
 
     clicked = Signal(object)
     customize_requested = Signal(object)
+    details_requested = Signal(object)
     apply_to_monitor = Signal(object, str)
     export_requested = Signal(object)
     remove_requested = Signal(object)
@@ -355,6 +356,9 @@ class WallpaperCard(QWidget):
         if self.has_properties:
             act_cust = menu.addAction(SvgIconCache.icon("sliders-h", "#F4F4F8", 14), "Customize Properties...")
             act_cust.triggered.connect(lambda: self.customize_requested.emit(self.item))
+
+        act_det = menu.addAction(SvgIconCache.icon("info", "#9A9AA6", 14), "Wallpaper Details...")
+        act_det.triggered.connect(lambda: self.details_requested.emit(self.item))
 
         if self.item.wallpaper_type != WallpaperType.URL:
             act_exp = menu.addAction(SvgIconCache.icon("download", "#9A9AA6", 14), "Export .zip Package...")
@@ -599,7 +603,7 @@ class NavigationRail(QFrame):
         layout.setContentsMargins(8, 10, 8, 10)
         layout.setSpacing(4)
 
-        self._btn_menu = _NavButton("menu", "AuraWall", self)
+        self._btn_menu = _NavButton("menu", "NOVA Wallpaper", self)
         self._btn_menu.setCheckable(False)
         self._btn_menu.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self._btn_menu.clicked.connect(self.toggle_expanded)
@@ -610,9 +614,13 @@ class NavigationRail(QFrame):
         self._nav_buttons: list[_NavButton] = []
 
         items = [
-            (0, "library", "Library"),
-            (1, "plus-square", "Add Wallpaper"),
-            (2, "monitor", "Monitors"),
+            (0, "home", "Home"),
+            (1, "compass", "Discover"),
+            (2, "library", "My Library"),
+            (3, "sparkles", "Studio"),
+            (4, "clock", "Scheduler"),
+            (5, "plus-square", "Add Wallpaper"),
+            (6, "monitor", "Monitors"),
         ]
         for idx, icon, label in items:
             btn = _NavButton(icon, label, self)
@@ -623,7 +631,7 @@ class NavigationRail(QFrame):
         layout.addSpacerItem(QSpacerItem(1, 1, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Expanding))
 
         btn_settings = _NavButton("settings", "Settings", self)
-        self._group.addButton(btn_settings, 3)
+        self._group.addButton(btn_settings, 7)
         self._nav_buttons.append(btn_settings)
         layout.addWidget(btn_settings)
 

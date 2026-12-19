@@ -30,7 +30,7 @@ class WallpaperType(str, Enum):
             return cls.GIF
         if suffix in {".html", ".htm"}:
             return cls.WEB
-        if suffix in {".png", ".jpg", ".jpeg", ".bmp"}:
+        if suffix in {".png", ".jpg", ".jpeg", ".bmp", ".avif"}:
             return cls.IMAGE
         return cls.UNKNOWN
 
@@ -122,6 +122,13 @@ class WallpaperItem:
     builtin: bool = False
     arguments: str = ""
     properties_path: str = ""
+    tags: list[str] = field(default_factory=list)
+    resolution: str = ""
+    file_size: int = 0
+    fps: float = 0.0
+    dominant_color: str = ""
+    source_provider: str = "local"
+    license_name: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
@@ -142,6 +149,41 @@ class WallpaperItem:
             builtin=bool(data.get("builtin", False)),
             arguments=str(data.get("arguments", "")),
             properties_path=str(data.get("properties_path", "")),
+            tags=list(data.get("tags", [])),
+            resolution=str(data.get("resolution", "")),
+            file_size=int(data.get("file_size", 0)),
+            fps=float(data.get("fps", 0.0)),
+            dominant_color=str(data.get("dominant_color", "")),
+            source_provider=str(data.get("source_provider", "local")),
+            license_name=str(data.get("license_name", "")),
+        )
+
+
+@dataclass
+class ScheduleRule:
+    id: str
+    name: str
+    mode: str  # "time" | "day_phase" | "interval"
+    wallpaper_id: str
+    start_time: str = "08:00"     # HH:MM for "time"
+    day_phase: str = "morning"    # sunrise | day | sunset | night
+    interval_minutes: int = 30
+    enabled: bool = True
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "ScheduleRule":
+        return cls(
+            id=data["id"],
+            name=data["name"],
+            mode=data.get("mode", "time"),
+            wallpaper_id=data["wallpaper_id"],
+            start_time=data.get("start_time", "08:00"),
+            day_phase=data.get("day_phase", "morning"),
+            interval_minutes=int(data.get("interval_minutes", 30)),
+            enabled=bool(data.get("enabled", True)),
         )
 
 
@@ -164,6 +206,16 @@ class AppConfig:
     screensaver_enabled: bool = False
     screensaver_idle_minutes: int = 5
     screensaver_wallpaper_id: str = ""
+    fps_limit: int = 60
+    gpu_acceleration: bool = True
+    download_dir: str = ""
+    wallhaven_api_key: str = ""
+    unsplash_api_key: str = ""
+    pexels_api_key: str = ""
+    pixabay_api_key: str = ""
+    onboarding_completed: bool = False
+    scheduler_enabled: bool = False
+    render_mode: str = "auto"  # auto | hardware | software | low_resource
     visual_filters: dict[str, Any] = field(default_factory=lambda: VisualFilterSettings().to_dict())
     custom_wallpapers: list[dict[str, Any]] = field(default_factory=list)
 
@@ -193,6 +245,16 @@ class AppConfig:
             screensaver_enabled=bool(data.get("screensaver_enabled", False)),
             screensaver_idle_minutes=int(data.get("screensaver_idle_minutes", 5)),
             screensaver_wallpaper_id=str(data.get("screensaver_wallpaper_id", "")),
+            fps_limit=int(data.get("fps_limit", 60)),
+            gpu_acceleration=bool(data.get("gpu_acceleration", True)),
+            download_dir=str(data.get("download_dir", "")),
+            wallhaven_api_key=str(data.get("wallhaven_api_key", "")),
+            unsplash_api_key=str(data.get("unsplash_api_key", "")),
+            pexels_api_key=str(data.get("pexels_api_key", "")),
+            pixabay_api_key=str(data.get("pixabay_api_key", "")),
+            onboarding_completed=bool(data.get("onboarding_completed", False)),
+            scheduler_enabled=bool(data.get("scheduler_enabled", False)),
+            render_mode=str(data.get("render_mode", "auto")),
             visual_filters=dict(data.get("visual_filters", VisualFilterSettings().to_dict())),
             custom_wallpapers=list(data.get("custom_wallpapers", [])),
         )

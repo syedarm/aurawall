@@ -14,6 +14,7 @@ dependencies = [
 
 [project.scripts]
 aurawall = "aurawall.app:main"
+nova-wallpaper = "aurawall.app:main"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

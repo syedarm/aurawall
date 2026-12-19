@@ -1,4 +1,4 @@
-"""Single-window Lively-compatible Fluent shell for AuraWall."""
+"""Single-window NOVA Wallpaper / Lively-compatible Fluent shell."""
 
 from __future__ import annotations
 
@@ -19,20 +19,20 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QStackedWidget,
-    QSystemTrayIcon,
     QTextEdit,
     QVBoxLayout,
     QWidget,
 )
 
+from aurawall.backends.linux_de_adapters import set_native_static_wallpaper
 from aurawall.config import (
     export_wallpaper_archive,
     import_wallpaper_archive,
     load_all_wallpapers,
-    load_lively_properties,
     parse_wallpaper_directory,
     save_config,
 )
+from aurawall.database import LibraryDatabase, extract_media_metadata
 from aurawall.models import (
     AppConfig,
     WallpaperItem,
@@ -41,7 +41,15 @@ from aurawall.models import (
 )
 from aurawall.platform_utils import PlatformInfo
 from aurawall.renderer.manager import WallpaperManager
+from aurawall.scheduler import WallpaperScheduler
 from aurawall.ui.customize_drawer import CustomizeDrawer
+from aurawall.ui.nova_pages import (
+    DiscoverPage,
+    HomeDashboardPage,
+    SchedulerPage,
+    StudioPage,
+    WallpaperDetailsDialog,
+)
 from aurawall.ui.pages import (
     AddWallpaperPage,
     LibraryPage,
@@ -55,7 +63,7 @@ from aurawall.ui.widgets import NavigationRail, NowPlayingBar, ToastBanner
 
 
 class MainWindow(QMainWindow):
-    """Single-window Fluent shell: NavigationRail + Stacked Pages + NowPlayingBar + CustomizeDrawer."""
+    """Single-window Fluent shell with 8 NOVA views, CustomizeDrawer, and NowPlayingBar."""
 
     quit_requested = Signal()
 
@@ -64,22 +72,27 @@ class MainWindow(QMainWindow):
         manager: WallpaperManager,
         config: AppConfig,
         platform_info: PlatformInfo,
+        db: LibraryDatabase | None = None,
+        scheduler: WallpaperScheduler | None = None,
     ) -> None:
         super().__init__()
         self.manager = manager
         self.config = config
         self.platform_info = platform_info
+        self.db = db or LibraryDatabase()
+        self.scheduler = scheduler or WallpaperScheduler(config, self.db, self)
         self.library: list[WallpaperItem] = load_all_wallpapers(config)
+        self.db.sync_items(self.library)
         self.thumbs = ThumbnailService(self)
         self._allow_close = False
         self._rail_before_drawer: bool | None = None
         self._last_saved_volume: int = max(25, config.volume)
         self._undo_state: tuple[str, WallpaperItem] | None = None
 
-        self.setWindowTitle("AuraWall — Live Wallpaper Engine")
+        self.setWindowTitle("NOVA Wallpaper — Live Wallpaper Engine")
         self.setWindowIcon(create_app_icon())
-        self.setMinimumSize(840, 560)
-        self.resize(1120, 740)
+        self.setMinimumSize(880, 580)
+        self.resize(1160, 760)
         self.setAcceptDrops(True)
         self.setStyleSheet(GLOBAL_QSS)
 
@@ -99,41 +112,74 @@ class MainWindow(QMainWindow):
         workspace.addWidget(self.rail)
 
         self.stack = QStackedWidget(self)
-        self.library_page = LibraryPage(manager, self.thumbs, platform_info, self)
+        self.home_page = HomeDashboardPage(self.db, self.thumbs, self)
+        self.discover_page = DiscoverPage(config, self.db, self)
+        self.library_page = LibraryPage(manager, self.thumbs, platform_info, db=self.db, parent=self)
+        self.studio_page = StudioPage(self)
+        self.scheduler_page = SchedulerPage(config, self.db, self.scheduler, self)
         self.add_page = AddWallpaperPage(self)
         self.monitors_page = MonitorTopologyPage(manager, config, self)
         self.settings_page = SettingsPage(manager, config, self.thumbs, platform_info, self)
 
-        self.stack.addWidget(self.library_page)
-        self.stack.addWidget(self.add_page)
-        self.stack.addWidget(self.monitors_page)
-        self.stack.addWidget(self.settings_page)
+        for pg in (
+            self.home_page,       # 0
+            self.discover_page,   # 1
+            self.library_page,    # 2
+            self.studio_page,     # 3
+            self.scheduler_page,  # 4
+            self.add_page,        # 5
+            self.monitors_page,   # 6
+            self.settings_page,   # 7
+        ):
+            self.stack.addWidget(pg)
+
         workspace.addWidget(self.stack, stretch=1)
         outer.addLayout(workspace, stretch=1)
 
         self.now_playing = NowPlayingBar(config.volume, config.playback_speed, self)
         outer.addWidget(self.now_playing)
 
-        # Parented non-modal overlay drawer & non-blocking toast
         self.customize_drawer = CustomizeDrawer(manager, self)
         self.toast = ToastBanner(self)
 
         self._wire_signals()
         self._register_shortcuts()
         self._sync_target_display()
+        self._refresh_all_views()
+
+        if platform_info.is_linux and platform_info.session_type == "wayland" and "gnome" in platform_info.desktop_env.lower():
+            self.home_page.set_compatibility_warning(
+                "GNOME Wayland session detected: GNOME blocks third-party desktop-layer live windows. "
+                "Static wallpapers work natively; switch to 'Ubuntu on Xorg' (or XFCE/KDE) for animated desktop mode."
+            )
+
+    def _refresh_all_views(self) -> None:
+        self.library = load_all_wallpapers(self.config)
+        self.db.sync_items(self.library)
         self.library_page.set_library(self.library)
+        self.home_page.refresh(self.library)
+        self.scheduler_page.set_library(self.library)
         self._sync_now_playing_identity()
 
     def _wire_signals(self) -> None:
         self.rail.page_selected.connect(self._switch_page)
         self.rail.quit_clicked.connect(self.quit_requested.emit)
 
+        self.home_page.apply_requested.connect(self._apply_item_from_gallery)
+        self.home_page.customize_requested.connect(self._open_customize)
+        self.home_page.navigate_to.connect(self._switch_page)
+
+        self.discover_page.wallpaper_downloaded.connect(self._register_and_apply)
+        self.studio_page.studio_created.connect(self._register_and_apply)
+        self.scheduler.wallpaper_scheduled.connect(self._on_scheduled_wallpaper)
+
         self.library_page.apply_requested.connect(self._apply_item_from_gallery)
         self.library_page.customize_requested.connect(self._open_customize)
+        self.library_page.details_requested.connect(self._open_details)
         self.library_page.export_requested.connect(self._export_item)
         self.library_page.remove_requested.connect(self._remove_item)
-        self.library_page.target_pill_clicked.connect(lambda: self._switch_page(2))
-        self.library_page.add_cta_clicked.connect(lambda: self._switch_page(1))
+        self.library_page.target_pill_clicked.connect(lambda: self._switch_page(6))
+        self.library_page.add_cta_clicked.connect(lambda: self._switch_page(5))
 
         self.add_page.import_files.connect(self._import_paths)
         self.add_page.import_folder.connect(lambda p: self._import_paths([p]))
@@ -145,7 +191,7 @@ class MainWindow(QMainWindow):
         self.now_playing.volume_changed.connect(self._on_volume_changed)
         self.now_playing.mute_toggled.connect(self._toggle_mute)
         self.now_playing.speed_cycled.connect(self.manager.set_speed)
-        self.now_playing.route_clicked.connect(lambda: self._switch_page(2))
+        self.now_playing.route_clicked.connect(lambda: self._switch_page(6))
 
         self.customize_drawer.closed.connect(self._on_drawer_closed)
         self.toast.action_clicked.connect(self._on_toast_undo)
@@ -164,7 +210,7 @@ class MainWindow(QMainWindow):
         sc_find.activated.connect(self._shortcut_find)
 
         sc_settings = QShortcut(QKeySequence("Ctrl+,"), self)
-        sc_settings.activated.connect(lambda: self._switch_page(3))
+        sc_settings.activated.connect(lambda: self._switch_page(7))
 
         sc_esc = QShortcut(QKeySequence(Qt.Key.Key_Escape), self)
         sc_esc.activated.connect(self._shortcut_esc)
@@ -186,7 +232,7 @@ class MainWindow(QMainWindow):
         self._toggle_mute()
 
     def _shortcut_find(self) -> None:
-        self._switch_page(0)
+        self._switch_page(2)
         self.library_page.search_edit.setFocus()
         self.library_page.search_edit.selectAll()
 
@@ -199,7 +245,9 @@ class MainWindow(QMainWindow):
     def _switch_page(self, idx: int) -> None:
         self.stack.setCurrentIndex(idx)
         self.rail.select_index(idx)
-        if idx == 3:
+        if idx == 0:
+            self.home_page.refresh(self.library)
+        elif idx == 7:
             self.settings_page._update_cache_label()
 
     def _sync_target_display(self) -> None:
@@ -210,13 +258,33 @@ class MainWindow(QMainWindow):
         self.library_page.set_target_pill(label)
         self._sync_now_playing_identity()
 
+    def _on_scheduled_wallpaper(self, wid: str, rule_name: str) -> None:
+        match = next((w for w in self.library if w.id == wid), None)
+        if match is not None:
+            self._apply_item_from_gallery(match)
+            self.toast.show_message(f"Schedule '{rule_name}': {match.title}")
+
     def _apply_item_from_gallery(self, item: WallpaperItem) -> None:
+        # On GNOME Wayland, static images must use native gsettings so they truly set desktop wallpaper
+        if (
+            item.wallpaper_type == WallpaperType.IMAGE
+            and self.platform_info.is_linux
+            and self.platform_info.session_type == "wayland"
+            and "gnome" in self.platform_info.desktop_env.lower()
+        ):
+            ok, msg = set_native_static_wallpaper(Path(item.path), self.platform_info)
+            self.db.mark_used(item.id)
+            self.toast.show_message(msg if ok else f"Static wallpaper failed: {msg}")
+            return
+
         target, _label = self.monitors_page.current_target()
         prev_items = self.manager.active_wallpaper_items()
         prev_item = prev_items[0] if prev_items and prev_items[0].id != item.id else None
 
         self.manager.apply_wallpaper(item, monitor_name=target)
+        self.db.mark_used(item.id)
         self.library_page.update_active_markers(self.manager.config.active_wallpapers)
+        self.home_page.refresh(self.library)
         self._sync_now_playing_identity()
 
         if self.customize_drawer.is_open():
@@ -244,6 +312,12 @@ class MainWindow(QMainWindow):
         elif self._rail_before_drawer is None:
             self._rail_before_drawer = self.rail.is_expanded()
         self.customize_drawer.open_for(item)
+
+    def _open_details(self, item: WallpaperItem) -> None:
+        dlg = WallpaperDetailsDialog(item, self.db, self.thumbs, self)
+        dlg.apply_clicked.connect(self._apply_item_from_gallery)
+        dlg.favorite_toggled.connect(lambda _id, _fav: self.library_page.set_library(self.library))
+        dlg.exec()
 
     def _on_drawer_closed(self) -> None:
         if self._rail_before_drawer is True and self.width() >= 900:
@@ -296,17 +370,14 @@ class MainWindow(QMainWindow):
             raw for raw in self.config.custom_wallpapers if raw.get("id") != item.id
         ]
         save_config(self.config)
-        self.library = load_all_wallpapers(self.config)
-        self.library_page.set_library(self.library)
-        self._sync_now_playing_identity()
+        self._refresh_all_views()
         self.toast.show_message(f"Removed {item.title}")
 
     def _register_and_apply(self, item: WallpaperItem) -> None:
         self.config.custom_wallpapers.append(item.to_dict())
         save_config(self.config)
-        self.library = load_all_wallpapers(self.config)
-        self.library_page.set_library(self.library)
-        self._switch_page(0)
+        self._refresh_all_views()
+        self._switch_page(2)
         self._apply_item_from_gallery(item)
 
     def _import_paths(self, paths: list[Path]) -> None:
@@ -332,6 +403,7 @@ class MainWindow(QMainWindow):
                         f"Unsupported file: {path.suffix}\nUse MP4, WebM, MKV, GIF, HTML, PNG/JPG, or .zip/.lively.",
                     )
                     continue
+                meta = extract_media_metadata(path, wtype)
                 item = WallpaperItem(
                     id=f"custom:{uuid.uuid4().hex[:10]}",
                     title=path.stem.replace("_", " ").replace("-", " ").title(),
@@ -339,6 +411,10 @@ class MainWindow(QMainWindow):
                     wallpaper_type=wtype,
                     author="Local",
                     description=str(path),
+                    resolution=meta["resolution"],
+                    file_size=meta["file_size"],
+                    fps=meta["fps"],
+                    dominant_color=meta["dominant_color"],
                     builtin=False,
                 )
                 self._register_and_apply(item)
@@ -351,6 +427,7 @@ class MainWindow(QMainWindow):
             wallpaper_type=WallpaperType.URL,
             author="Web",
             description=norm_url,
+            source_provider="url",
             builtin=False,
         )
         self._register_and_apply(item)
@@ -373,6 +450,18 @@ class MainWindow(QMainWindow):
     def toggle_pause(self) -> None:
         self.manager.set_manual_pause(not self.manager.is_paused())
 
+    def next_wallpaper(self) -> None:
+        if not self.library:
+            return
+        active = self.manager.active_wallpaper_items()
+        if not active:
+            self._apply_item_from_gallery(self.library[0])
+            return
+        cur_id = active[0].id
+        idx = next((i for i, w in enumerate(self.library) if w.id == cur_id), -1)
+        nxt = self.library[(idx + 1) % len(self.library)]
+        self._apply_item_from_gallery(nxt)
+
     def _on_pause_changed(self, paused: bool) -> None:
         self.now_playing.set_state(paused, "PAUSED" if paused else "LIVE")
         self.library_page.refresh_kpis()
@@ -391,18 +480,6 @@ class MainWindow(QMainWindow):
         if self.toast.isVisible():
             self.toast._reposition()
 
-    def next_wallpaper(self) -> None:
-        if not self.library:
-            return
-        active = self.manager.active_wallpaper_items()
-        if not active:
-            self._apply_item_from_gallery(self.library[0])
-            return
-        cur_id = active[0].id
-        idx = next((i for i, w in enumerate(self.library) if w.id == cur_id), -1)
-        nxt = self.library[(idx + 1) % len(self.library)]
-        self._apply_item_from_gallery(nxt)
-
     def force_close(self) -> None:
         self._allow_close = True
         self.close()
@@ -411,7 +488,5 @@ class MainWindow(QMainWindow):
         if self._allow_close:
             event.accept()
             return
-        # Always hide Control Panel and keep wallpapers running continuously in background.
-        # Only "Quit Engine" (tray or sidebar) exits the background engine.
         event.ignore()
         self.hide()

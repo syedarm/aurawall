@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<style>
+  html, body { margin: 0; padding: 0; overflow: hidden; background: #070912; width: 100%; height: 100%; }
+  canvas { display: block; width: 100%; height: 100%; }
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<script>
+const canvas = document.getElementById('gl');
+const gl = canvas.getContext('webgl', { antialias: false, powerPreference: 'low-power' });
+
+let cfg = { speed: 1.0, colorShift: 0.0, glowIntensity: 1.1 };
+let mouse = [0.5, 0.5];
+let audio = 0.0;
+let startT = performance.now();
+
+function livelyPropertyListener(name, val) { cfg[name] = Number(val); }
+function livelyAudioListener(arr) {
+  if (!arr || !arr.length) return;
+  audio = Math.min(1.0, (arr[0] + arr[1] + arr[2]) / 1.8);
+}
+
+window.addEventListener('mousemove', (e) => {
+  mouse = [e.clientX / window.innerWidth, 1.0 - e.clientY / window.innerHeight];
+});
+
+if (!gl) {
+  document.body.innerHTML = '<div style="color:#9a9aa6;padding:40px;font-family:sans-serif">WebGL unavailable — switch to Software or Static mode.</div>';
+} else {
+  const vs = `attribute vec2 p; void main(){ gl_Position = vec4(p, 0.0, 1.0); }`;
+  const fs = `
+    precision mediump float;
+    uniform vec2 u_res;
+    uniform float u_time;
+    uniform vec2 u_mouse;
+    uniform float u_shift;
+    uniform float u_glow;
+
+    vec3 palette(float t) {
+      vec3 a = vec3(0.5, 0.5, 0.5);
+      vec3 b = vec3(0.5, 0.5, 0.5);
+      vec3 c = vec3(1.0, 1.0, 1.0);
+      vec3 d = vec3(0.263, 0.416, 0.557) + u_shift * 0.15;
+      return a + b * cos(6.28318 * (c * t + d));
+    }
+
+    void main() {
+      vec2 uv = (gl_FragCoord.xy * 2.0 - u_res) / min(u_res.x, u_res.y);
+      uv += (u_mouse - 0.5) * 0.35;
+      vec2 uv0 = uv;
+      vec3 finalColor = vec3(0.0);
+
+      for (float i = 0.0; i < 3.0; i++) {
+        uv = fract(uv * 1.45) - 0.5;
+        float d = length(uv) * exp(-length(uv0));
+        vec3 col = palette(length(uv0) + i * 0.4 + u_time * 0.25);
+        d = sin(d * 8.0 + u_time) / 8.0;
+        d = abs(d);
+        d = pow(0.012 * u_glow / max(0.002, d), 1.15);
+        finalColor += col * d;
+      }
+      gl_FragColor = vec4(finalColor * 0.55, 1.0);
+    }
+  `;
+
+  function compile(type, src) {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, src);
+    gl.compileShader(s);
+    return s;
+  }
+  const prog = gl.createProgram();
+  gl.attachShader(prog, compile(gl.VERTEX_SHADER, vs));
+  gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(prog);
+  gl.useProgram(prog);
+
+  const buf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
+  const loc = gl.getAttribLocation(prog, 'p');
+  gl.enableVertexAttribArray(loc);
+  gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+
+  const uRes = gl.getUniformLocation(prog, 'u_res');
+  const uTime = gl.getUniformLocation(prog, 'u_time');
+  const uMouse = gl.getUniformLocation(prog, 'u_mouse');
+  const uShift = gl.getUniformLocation(prog, 'u_shift');
+  const uGlow = gl.getUniformLocation(prog, 'u_glow');
+
+  function resize() {
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+    gl.viewport(0, 0, canvas.width, canvas.height);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  function frame() {
+    if (window.__aurawallPaused) {
+      setTimeout(() => requestAnimationFrame(frame), 250);
+      return;
+    }
+    const t = ((performance.now() - startT) / 1000) * (cfg.speed || 1.0);
+    gl.uniform2f(uRes, canvas.width, canvas.height);
+    gl.uniform1f(uTime, t);
+    gl.uniform2f(uMouse, mouse[0], mouse[1]);
+    gl.uniform1f(uShift, cfg.colorShift || 0.0);
+    gl.uniform1f(uGlow, (cfg.glowIntensity || 1.1) + audio * 0.5);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>

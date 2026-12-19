@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<style>
+  html, body { margin: 0; padding: 0; overflow: hidden; background: #070510; width: 100%; height: 100%; }
+  canvas { display: block; width: 100%; height: 100%; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+let cfg = { neonPrimary: '#FF2A85', neonAccent: '#00F5D4', rainDensity: 120 };
+let drops = [];
+let buildings = [];
+
+function livelyPropertyListener(name, val) {
+  cfg[name] = val;
+  if (name === 'rainDensity') initDrops();
+}
+
+function initDrops() {
+  const n = Number(cfg.rainDensity || 120);
+  drops = Array.from({ length: n }, () => ({
+    x: Math.random() * canvas.width,
+    y: Math.random() * canvas.height,
+    l: Math.random() * 18 + 10,
+    s: Math.random() * 6 + 9
+  }));
+}
+
+function resize() {
+  canvas.width = window.innerWidth;
+  canvas.height = window.innerHeight;
+  buildings = Array.from({ length: 24 }, (_, i) => ({
+    x: (i / 24) * canvas.width,
+    w: canvas.width / 22,
+    h: 110 + ((i * 73) % 220),
+    lit: i % 3 === 0
+  }));
+  initDrops();
+}
+window.addEventListener('resize', resize);
+resize();
+
+function draw() {
+  if (window.__aurawallPaused) {
+    setTimeout(() => requestAnimationFrame(draw), 250);
+    return;
+  }
+  const w = canvas.width, h = canvas.height;
+  const g = ctx.createLinearGradient(0, 0, 0, h);
+  g.addColorStop(0, '#070412');
+  g.addColorStop(0.75, '#190b2e');
+  g.addColorStop(1, '#090710');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, w, h);
+
+  const groundY = h * 0.78;
+  for (const b of buildings) {
+    ctx.fillStyle = '#0e0b1a';
+    ctx.fillRect(b.x, groundY - b.h, b.w, b.h);
+    ctx.fillStyle = b.lit ? cfg.neonPrimary : cfg.neonAccent;
+    ctx.globalAlpha = 0.7;
+    ctx.fillRect(b.x + 6, groundY - b.h + 12, b.w * 0.35, 6);
+    ctx.globalAlpha = 0.16;
+    ctx.fillRect(b.x + 6, groundY + 12, b.w * 0.35, 22);
+    ctx.globalAlpha = 1.0;
+  }
+
+  ctx.strokeStyle = cfg.neonAccent;
+  ctx.globalAlpha = 0.45;
+  ctx.lineWidth = 1.2;
+  for (const d of drops) {
+    ctx.beginPath();
+    ctx.moveTo(d.x, d.y);
+    ctx.lineTo(d.x - 2, d.y + d.l);
+    ctx.stroke();
+    d.y += d.s;
+    d.x -= 1.2;
+    if (d.y > h) { d.y = -20; d.x = Math.random() * w; }
+  }
+  ctx.globalAlpha = 1.0;
+  requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
+</script>
+</body>
+</html>
