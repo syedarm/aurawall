@@ -296,6 +296,9 @@ class WallpaperManager(QObject):
             elif not self._manual_pause:
                 self.status_changed.emit("Resumed")
 
+        if not self._is_effectively_paused():
+            self.embedder.maintain_desktop_layer()
+
         if self.config.enable_system_stats and not self._is_effectively_paused():
             has_web = any(win.is_web_wallpaper() for win in self._windows.values())
             if has_web:

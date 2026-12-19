@@ -161,6 +161,9 @@ class AppConfig:
     enable_system_stats: bool = True
     autostart: bool = False
     start_minimized: bool = False
+    screensaver_enabled: bool = False
+    screensaver_idle_minutes: int = 5
+    screensaver_wallpaper_id: str = ""
     visual_filters: dict[str, Any] = field(default_factory=lambda: VisualFilterSettings().to_dict())
     custom_wallpapers: list[dict[str, Any]] = field(default_factory=list)
 
@@ -187,6 +190,9 @@ class AppConfig:
             enable_system_stats=bool(data.get("enable_system_stats", True)),
             autostart=bool(data.get("autostart", False)),
             start_minimized=bool(data.get("start_minimized", False)),
+            screensaver_enabled=bool(data.get("screensaver_enabled", False)),
+            screensaver_idle_minutes=int(data.get("screensaver_idle_minutes", 5)),
+            screensaver_wallpaper_id=str(data.get("screensaver_wallpaper_id", "")),
             visual_filters=dict(data.get("visual_filters", VisualFilterSettings().to_dict())),
             custom_wallpapers=list(data.get("custom_wallpapers", [])),
         )

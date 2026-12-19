@@ -172,6 +172,27 @@ def _draw_system_hud_thumb(p: QPainter) -> None:
         p.fillRect(x, THUMB_H - 18 - bh, 7, bh, QColor("#00F5D4" if i % 2 == 0 else "#7B61FF"))
 
 
+def _draw_fluid_particles_thumb(p: QPainter) -> None:
+    rad = QRadialGradient(THUMB_W * 0.45, THUMB_H * 0.5, THUMB_W * 0.7)
+    rad.setColorAt(0.0, QColor("#131D34"))
+    rad.setColorAt(1.0, QColor("#070A12"))
+    p.fillRect(0, 0, THUMB_W, THUMB_H, rad)
+
+    rng = random.Random(99)
+    pts = [(rng.randint(24, THUMB_W - 24), rng.randint(24, THUMB_H - 24), i % 2 == 0) for i in range(34)]
+    for i, (x1, y1, alt1) in enumerate(pts):
+        for x2, y2, _ in pts[i + 1:]:
+            if (x1 - x2) ** 2 + (y1 - y2) ** 2 < 7500:
+                col = QColor("#38BDF8" if alt1 else "#A78BFA")
+                col.setAlpha(75)
+                p.setPen(QPen(col, 1.2))
+                p.drawLine(x1, y1, x2, y2)
+    p.setPen(Qt.PenStyle.NoPen)
+    for x, y, alt in pts:
+        p.setBrush(QColor("#38BDF8" if alt else "#A78BFA"))
+        p.drawEllipse(QRect(x - 3, y - 3, 6, 6))
+
+
 def _draw_generic_thumb(p: QPainter, item: WallpaperItem) -> None:
     palette_map = {
         WallpaperType.VIDEO: ("#171E30", "#2A1F42", "#38BDF8"),
@@ -276,6 +297,8 @@ def render_qimage_sync(item: WallpaperItem) -> QImage:
         _draw_cyber_grid_thumb(painter)
     elif item.id == "builtin:system_hud":
         _draw_system_hud_thumb(painter)
+    elif item.id == "builtin:fluid_particles":
+        _draw_fluid_particles_thumb(painter)
     else:
         _draw_generic_thumb(painter, item)
 

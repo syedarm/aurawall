@@ -21,10 +21,20 @@ SM_CXVIRTUALSCREEN = 78
 SM_CYVIRTUALSCREEN = 79
 SM_REMOTESESSION = 0x1000
 SMTO_NORMAL = 0x0000
+GWL_STYLE = -16
 GWL_EXSTYLE = -20
+WS_CHILD = 0x40000000
+WS_POPUP = 0x80000000
 WS_EX_TOOLWINDOW = 0x00000080
 WS_EX_NOACTIVATE = 0x08000000
 WS_EX_TRANSPARENT = 0x00000020
+SW_SHOW = 5
+HWND_BOTTOM = 1
+SWP_NOSIZE = 0x0001
+SWP_NOMOVE = 0x0002
+SWP_NOZORDER = 0x0004
+SWP_NOACTIVATE = 0x0010
+SWP_FRAMECHANGED = 0x0020
 MONITOR_DEFAULTTONEAREST = 2
 DWMWA_CLOAKED = 14
 SPI_SETDESKWALLPAPER = 0x0014
@@ -71,15 +81,17 @@ class WindowsWorkerWEmbedder(DesktopEmbedder):
             return None, None
 
         result = ctypes.c_ulong(0)
-        self._user32.SendMessageTimeoutW(
-            progman,
-            0x052C,
-            0xD,
-            0x1,
-            SMTO_NORMAL,
-            1000,
-            ctypes.byref(result),
-        )
+        # Try standard Win10/11 WorkerW spawn message; fallback to (0, 0) for older/custom configs
+        for wparam, lparam in ((0xD, 0x1), (0x0, 0x0)):
+            self._user32.SendMessageTimeoutW(
+                progman,
+                0x052C,
+                wparam,
+                lparam,
+                SMTO_NORMAL,
+                1000,
+                ctypes.byref(result),
+            )
 
         holder: dict[str, int | None] = {"workerw": None, "shell": None}
         enum_proc_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
@@ -97,6 +109,8 @@ class WindowsWorkerWEmbedder(DesktopEmbedder):
         self._user32.EnumWindows(enum_proc_type(enum_windows_proc), 0)
 
         if holder["workerw"]:
+            if not self._user32.IsWindowVisible(holder["workerw"]):
+                self._user32.ShowWindow(holder["workerw"], SW_SHOW)
             self._last_mode = "WorkerW"
             return holder["workerw"], holder["shell"]
 
@@ -110,6 +124,8 @@ class WindowsWorkerWEmbedder(DesktopEmbedder):
         ) or self._user32.FindWindowExW(progman, 0, "WorkerW", None)
 
         if child_workerw:
+            if not self._user32.IsWindowVisible(child_workerw):
+                self._user32.ShowWindow(child_workerw, SW_SHOW)
             self._last_mode = "Progman-ChildWorkerW"
             return child_workerw, shell_in_progman
 
@@ -166,10 +182,11 @@ class WindowsWorkerWEmbedder(DesktopEmbedder):
             flags |= Qt.WindowType.WindowTransparentForInput
 
         window.setWindowFlags(flags)
+        window.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
         window.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, not mouse_interaction)
         window.setGeometry(screen_geometry)
-        window.show()
 
+        # Create native HWND BEFORE show() so it never flashes as a floating popup
         hwnd = int(window.winId())
         dpr = float(window.devicePixelRatioF() or 1.0)
         phys_x, phys_y, phys_w, phys_h = self._get_physical_monitor_rect(
@@ -179,8 +196,20 @@ class WindowsWorkerWEmbedder(DesktopEmbedder):
         parent_hwnd, shell_hwnd = self._find_workerw()
         self._workerw = parent_hwnd
 
+        ex_style = self._user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+        new_ex = ex_style | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
+        if not mouse_interaction:
+            new_ex |= WS_EX_TRANSPARENT
+        else:
+            new_ex &= ~WS_EX_TRANSPARENT
+        self._user32.SetWindowLongW(hwnd, GWL_EXSTYLE, new_ex)
+
         if parent_hwnd:
+            # Convert WS_POPUP -> WS_CHILD before SetParent so Windows embeds cleanly inside WorkerW
+            style = self._user32.GetWindowLongW(hwnd, GWL_STYLE)
+            self._user32.SetWindowLongW(hwnd, GWL_STYLE, (style & ~WS_POPUP) | WS_CHILD)
             self._user32.SetParent(hwnd, parent_hwnd)
+
             parent_rect = wintypes.RECT()
             if self._user32.GetWindowRect(parent_hwnd, ctypes.byref(parent_rect)):
                 rel_x = phys_x - parent_rect.left
@@ -190,29 +219,31 @@ class WindowsWorkerWEmbedder(DesktopEmbedder):
                 virt_y = self._user32.GetSystemMetrics(SM_YVIRTUALSCREEN)
                 rel_x = phys_x - virt_x
                 rel_y = phys_y - virt_y
-            self._user32.MoveWindow(hwnd, rel_x, rel_y, phys_w, phys_h, True)
 
-            if parent_hwnd == self._progman and shell_hwnd:
-                self._user32.SetWindowPos(hwnd, shell_hwnd, rel_x, rel_y, phys_w, phys_h, 0x0010)
-
+            window.show()
+            z_after = shell_hwnd if (parent_hwnd == self._progman and shell_hwnd) else 0
+            swp_flags = SWP_NOACTIVATE | SWP_FRAMECHANGED | (0 if z_after else SWP_NOZORDER)
+            self._user32.SetWindowPos(hwnd, z_after, rel_x, rel_y, phys_w, phys_h, swp_flags)
             logger.info("Attached wallpaper HWND=%s to %s (%s)", hwnd, parent_hwnd, self._last_mode)
         else:
-            window.setGeometry(screen_geometry)
-            window.lower()
-            logger.warning("WorkerW not found; using lowered frameless window fallback.")
-
-        ex_style = self._user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
-        new_style = ex_style | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
-        if not mouse_interaction:
-            new_style |= WS_EX_TRANSPARENT
-        else:
-            new_style &= ~WS_EX_TRANSPARENT
-        self._user32.SetWindowLongW(hwnd, GWL_EXSTYLE, new_style)
+            window.show()
+            self._user32.SetWindowPos(
+                hwnd,
+                HWND_BOTTOM,
+                phys_x,
+                phys_y,
+                phys_w,
+                phys_h,
+                SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            )
+            logger.warning("WorkerW not found; placed HWND=%s at HWND_BOTTOM.", hwnd)
 
     def detach(self, window: "QWidget") -> None:
         try:
             window.hide()
             hwnd = int(window.winId())
+            style = self._user32.GetWindowLongW(hwnd, GWL_STYLE)
+            self._user32.SetWindowLongW(hwnd, GWL_STYLE, (style & ~WS_CHILD) | WS_POPUP)
             self._user32.SetParent(hwnd, 0)
         except Exception:
             pass
@@ -285,5 +316,5 @@ class WindowsWorkerWEmbedder(DesktopEmbedder):
 
     def capability_notes(self) -> str:
         if self._last_mode == "Fallback":
-            return "Windows lowered-window fallback mode."
+            return "Windows HWND_BOTTOM fallback mode."
         return f"Windows {self._last_mode} embedding active (renders behind desktop icons)."

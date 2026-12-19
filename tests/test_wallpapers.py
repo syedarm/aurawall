@@ -11,6 +11,7 @@ def test_builtin_wallpapers_discovered() -> None:
     assert "builtin:aurora_waves" in ids
     assert "builtin:cyber_grid" in ids
     assert "builtin:system_hud" in ids
+    assert "builtin:fluid_particles" in ids
     for item in items:
         assert item.wallpaper_type == WallpaperType.WEB
         assert Path(item.path).exists()

@@ -124,5 +124,11 @@ def test_fluent_main_window_shell_and_shortcuts(tmp_path: Path, monkeypatch) -> 
         win.customize_drawer.close_drawer()
         assert win.customize_drawer.is_open() is False
 
+        # Close [X] hides window instead of exiting background engine
+        win.show()
+        win.close()
+        assert win._allow_close is False
+        assert win.isVisible() is False
+
         mgr.shutdown()
         win.force_close()

@@ -1,0 +1,33 @@
+{
+  "primaryColor": {
+    "type": "color",
+    "text": "Primary Glow Color",
+    "value": "#38BDF8"
+  },
+  "secondaryColor": {
+    "type": "color",
+    "text": "Secondary Glow Color",
+    "value": "#A78BFA"
+  },
+  "particleCount": {
+    "type": "slider",
+    "text": "Particle Count",
+    "min": 40,
+    "max": 220,
+    "step": 10,
+    "value": 110
+  },
+  "speed": {
+    "type": "slider",
+    "text": "Flow Speed",
+    "min": 0.2,
+    "max": 3.0,
+    "step": 0.1,
+    "value": 1.0
+  },
+  "connectLines": {
+    "type": "checkbox",
+    "text": "Connect Constellation Lines",
+    "value": true
+  }
+}

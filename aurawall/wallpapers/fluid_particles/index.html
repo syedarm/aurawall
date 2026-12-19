@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<style>
+  html, body { margin: 0; padding: 0; overflow: hidden; background: #080b12; width: 100%; height: 100%; }
+  canvas { display: block; width: 100%; height: 100%; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+let cfg = {
+  primaryColor: '#38BDF8',
+  secondaryColor: '#A78BFA',
+  particleCount: 110,
+  speed: 1.0,
+  connectLines: true
+};
+let mouse = { x: -9999, y: -9999 };
+let audioBoost = 0;
+let particles = [];
+
+function spawn() {
+  const count = Number(cfg.particleCount || 110);
+  particles = Array.from({ length: count }, (_, i) => ({
+    x: Math.random() * canvas.width,
+    y: Math.random() * canvas.height,
+    vx: (Math.random() - 0.5) * 1.4,
+    vy: (Math.random() - 0.5) * 1.4,
+    r: Math.random() * 2.4 + 1.4,
+    alt: i % 2 === 0
+  }));
+}
+
+function resize() {
+  canvas.width = window.innerWidth;
+  canvas.height = window.innerHeight;
+  spawn();
+}
+window.addEventListener('resize', resize);
+window.addEventListener('mousemove', (e) => { mouse.x = e.clientX; mouse.y = e.clientY; });
+window.addEventListener('mouseleave', () => { mouse.x = -9999; mouse.y = -9999; });
+resize();
+
+function livelyPropertyListener(name, val) {
+  cfg[name] = val;
+  if (name === 'particleCount') spawn();
+}
+
+function livelyAudioListener(audioArray) {
+  if (!audioArray || !audioArray.length) return;
+  let sum = 0;
+  for (let i = 0; i < Math.min(16, audioArray.length); i++) sum += audioArray[i];
+  audioBoost = Math.min(1.5, sum / 5);
+}
+
+function draw() {
+  if (window.__aurawallPaused) {
+    setTimeout(() => requestAnimationFrame(draw), 250);
+    return;
+  }
+  ctx.fillStyle = 'rgba(8, 11, 18, 0.22)';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  const spd = Number(cfg.speed || 1.0) * (1 + audioBoost * 1.2);
+  for (let i = 0; i < particles.length; i++) {
+    const p = particles[i];
+    const dxm = p.x - mouse.x;
+    const dym = p.y - mouse.y;
+    const dm2 = dxm * dxm + dym * dym;
+    if (dm2 < 22000 && dm2 > 1) {
+      const f = (1 - Math.sqrt(dm2) / 148) * 1.6;
+      p.vx += (dxm / Math.sqrt(dm2)) * f * 0.25;
+      p.vy += (dym / Math.sqrt(dm2)) * f * 0.25;
+    }
+
+    p.vx *= 0.992;
+    p.vy *= 0.992;
+    if (Math.hypot(p.vx, p.vy) < 0.35) {
+      p.vx += (Math.random() - 0.5) * 0.15;
+      p.vy += (Math.random() - 0.5) * 0.15;
+    }
+
+    p.x += p.vx * spd;
+    p.y += p.vy * spd;
+    if (p.x < 0) p.x = canvas.width;
+    if (p.x > canvas.width) p.x = 0;
+    if (p.y < 0) p.y = canvas.height;
+    if (p.y > canvas.height) p.y = 0;
+
+    ctx.fillStyle = p.alt ? cfg.primaryColor : cfg.secondaryColor;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.r + audioBoost * 1.6, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (cfg.connectLines) {
+      for (let j = i + 1; j < particles.length; j++) {
+        const q = particles[j];
+        const d2 = (p.x - q.x) ** 2 + (p.y - q.y) ** 2;
+        if (d2 < 14000) {
+          ctx.strokeStyle = p.alt ? cfg.primaryColor : cfg.secondaryColor;
+          ctx.globalAlpha = (1 - d2 / 14000) * 0.32;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(p.x, p.y);
+          ctx.lineTo(q.x, q.y);
+          ctx.stroke();
+        }
+      }
+      ctx.globalAlpha = 1.0;
+    }
+  }
+  requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
+</script>
+</body>
+</html>

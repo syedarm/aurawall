@@ -1,0 +1,9 @@
+{
+  "AppVersion": "1.0.0",
+  "Title": "Fluids & Particles",
+  "Desc": "Interactive neon particle field reacting to mouse movement and system audio.",
+  "Author": "AuraWall",
+  "FileName": "index.html",
+  "Type": 2,
+  "Arguments": "--audio"
+}

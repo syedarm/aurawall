@@ -1147,7 +1147,9 @@ class MonitorTopologyPage(QWidget):
 
 
 class SettingsPage(QWidget):
-    """Dedicated Settings & About page (folded out of rail)."""
+    """Dedicated Settings, Screensaver & About page (folded out of rail)."""
+
+    screensaver_preview_requested = Signal()
 
     def __init__(
         self,
@@ -1234,6 +1236,33 @@ class SettingsPage(QWidget):
         chk_auto.toggled.connect(on_auto)
         sl.addWidget(chk_auto)
         vbox.addWidget(sys_box)
+
+        # Screensaver Mode (Lively parity)
+        ss_box = QGroupBox("Screensaver Mode")
+        ssl = QHBoxLayout(ss_box)
+        ssl.setSpacing(12)
+        chk_ss = QCheckBox("Enable idle screensaver")
+        chk_ss.setChecked(config.screensaver_enabled)
+        chk_ss.toggled.connect(lambda v: self.manager.set_rule("screensaver_enabled", v))
+        ssl.addWidget(chk_ss)
+
+        ssl.addWidget(QLabel("Idle delay:"))
+        ss_combo = QComboBox()
+        for mins in (1, 3, 5, 10, 15, 30):
+            ss_combo.addItem(f"{mins} min", mins)
+        ss_idx = ss_combo.findData(config.screensaver_idle_minutes)
+        ss_combo.setCurrentIndex(max(0, ss_idx))
+        ss_combo.currentIndexChanged.connect(
+            lambda: self.manager.set_rule("screensaver_idle_minutes", int(ss_combo.currentData()))
+        )
+        ssl.addWidget(ss_combo)
+        ssl.addStretch(1)
+
+        btn_ss_preview = QPushButton("Preview Screensaver")
+        btn_ss_preview.setObjectName("PrimaryCTA")
+        btn_ss_preview.clicked.connect(self.screensaver_preview_requested.emit)
+        ssl.addWidget(btn_ss_preview)
+        vbox.addWidget(ss_box)
 
         # Cache Management
         cache_box = QGroupBox("Thumbnail Cache & Storage")

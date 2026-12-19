@@ -126,6 +126,7 @@ class MainWindow(QMainWindow):
 
     def _wire_signals(self) -> None:
         self.rail.page_selected.connect(self._switch_page)
+        self.rail.quit_clicked.connect(self.quit_requested.emit)
 
         self.library_page.apply_requested.connect(self._apply_item_from_gallery)
         self.library_page.customize_requested.connect(self._open_customize)
@@ -390,15 +391,27 @@ class MainWindow(QMainWindow):
         if self.toast.isVisible():
             self.toast._reposition()
 
+    def next_wallpaper(self) -> None:
+        if not self.library:
+            return
+        active = self.manager.active_wallpaper_items()
+        if not active:
+            self._apply_item_from_gallery(self.library[0])
+            return
+        cur_id = active[0].id
+        idx = next((i for i, w in enumerate(self.library) if w.id == cur_id), -1)
+        nxt = self.library[(idx + 1) % len(self.library)]
+        self._apply_item_from_gallery(nxt)
+
     def force_close(self) -> None:
         self._allow_close = True
         self.close()
 
     def closeEvent(self, event) -> None:  # noqa: N802
-        if self._allow_close or not QSystemTrayIcon.isSystemTrayAvailable():
-            if not self._allow_close:
-                self.quit_requested.emit()
+        if self._allow_close:
             event.accept()
             return
+        # Always hide Control Panel and keep wallpapers running continuously in background.
+        # Only "Quit Engine" (tray or sidebar) exits the background engine.
         event.ignore()
         self.hide()

@@ -39,6 +39,10 @@ class DesktopEmbedder(ABC):
         """Return True if running inside an active Remote Desktop session."""
         return False
 
+    def maintain_desktop_layer(self) -> None:
+        """Ensure wallpaper remains correctly stacked in the OS desktop layer."""
+        return None
+
     def capability_notes(self) -> str:
         """Human-readable status/notes for the current backend."""
         return ""

@@ -1,4 +1,4 @@
-"""Application entry point and Lively-style CLI support for AuraWall."""
+"""Application entry point, single-instance background engine IPC, and CLI support."""
 
 from __future__ import annotations
 
@@ -17,8 +17,10 @@ from PySide6.QtWidgets import QApplication, QSystemTrayIcon
 
 from aurawall.backends import create_embedder
 from aurawall.config import load_all_wallpapers, load_config, save_config
+from aurawall.ipc import SingleInstanceServer, send_ipc_command
 from aurawall.platform_utils import detect_platform
 from aurawall.renderer.manager import WallpaperManager
+from aurawall.renderer.screensaver import ScreensaverController
 from aurawall.ui.main_window import MainWindow
 from aurawall.ui.theme import make_font
 from aurawall.ui.tray import AuraTrayIcon
@@ -26,8 +28,9 @@ from aurawall.ui.tray import AuraTrayIcon
 
 def parse_cli_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="aurawall", description="AuraWall Live Wallpaper Engine")
-    parser.add_argument("--minimized", action="store_true", help="Start minimized to system tray")
-    parser.add_argument("--apply", metavar="ID", help="Apply wallpaper by ID on startup")
+    parser.add_argument("--minimized", action="store_true", help="Start minimized in background")
+    parser.add_argument("--foreground", action="store_true", help="Stay attached to current terminal")
+    parser.add_argument("--apply", metavar="ID", help="Apply wallpaper by ID or title")
     parser.add_argument("--monitor", default="ALL", help="Monitor name or ALL (default: ALL)")
     parser.add_argument(
         "--setprop",
@@ -36,8 +39,11 @@ def parse_cli_args(argv: list[str]) -> argparse.Namespace:
         metavar="KEY=VAL",
         help="Update a LivelyProperties value for active wallpaper(s)",
     )
-    parser.add_argument("--pause", action="store_true", help="Start in paused state")
-    parser.add_argument("--stop", action="store_true", help="Clear saved active wallpapers and exit")
+    parser.add_argument("--pause", action="store_true", help="Pause active wallpaper playback")
+    parser.add_argument("--resume", action="store_true", help="Resume active wallpaper playback")
+    parser.add_argument("--screensaver", action="store_true", help="Launch fullscreen screensaver")
+    parser.add_argument("--stop", action="store_true", help="Stop active wallpapers")
+    parser.add_argument("--quit", action="store_true", help="Quit background wallpaper engine")
     return parser.parse_args(argv)
 
 
@@ -57,22 +63,7 @@ def _coerce_prop_value(raw: str):
         return raw
 
 
-def main(argv: list[str] | None = None) -> int:
-    logging.basicConfig(level=logging.INFO, format="[%(levelname)s] %(name)s: %(message)s")
-    args = parse_cli_args(sys.argv[1:] if argv is None else argv)
-
-    config = load_config()
-    if args.stop:
-        config.active_wallpapers.clear()
-        save_config(config)
-        return 0
-
-    QGuiApplication.setHighDpiScaleFactorRoundingPolicy(
-        Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
-    )
-    app = QApplication(sys.argv)
-    app.setApplicationName("AuraWall")
-    app.setFont(make_font(9.5))
+def _apply_dark_palette(app: QApplication) -> None:
     pal = app.palette()
     pal.setColor(QPalette.ColorRole.Window, QColor("#121216"))
     pal.setColor(QPalette.ColorRole.WindowText, QColor("#F4F4F8"))
@@ -84,27 +75,119 @@ def main(argv: list[str] | None = None) -> int:
     pal.setColor(QPalette.ColorRole.Highlight, QColor("#38BDF8"))
     pal.setColor(QPalette.ColorRole.HighlightedText, QColor("#09090B"))
     app.setPalette(pal)
+
+
+def _forward_to_running_instance(args: argparse.Namespace) -> bool:
+    if args.quit:
+        return send_ipc_command({"action": "quit"})
+    if args.stop:
+        return send_ipc_command({"action": "stop"})
+    if args.screensaver:
+        return send_ipc_command({"action": "screensaver"})
+    if args.pause:
+        return send_ipc_command({"action": "pause"})
+    if args.resume:
+        return send_ipc_command({"action": "resume"})
+    if args.apply:
+        ok = send_ipc_command({"action": "apply", "id": args.apply, "monitor": args.monitor})
+        if ok and args.setprop:
+            send_ipc_command({"action": "setprop", "props": args.setprop})
+        return ok
+    if args.setprop:
+        return send_ipc_command({"action": "setprop", "props": args.setprop})
+    if not args.minimized:
+        return send_ipc_command({"action": "show"})
+    return send_ipc_command({"action": "ping"})
+
+
+def main(argv: list[str] | None = None) -> int:
+    logging.basicConfig(level=logging.INFO, format="[%(levelname)s] %(name)s: %(message)s")
+    args = parse_cli_args(sys.argv[1:] if argv is None else argv)
+
+    QGuiApplication.setHighDpiScaleFactorRoundingPolicy(
+        Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
+    )
+    app = QApplication(sys.argv)
+    app.setApplicationName("AuraWall")
+    app.setFont(make_font(9.5))
+    _apply_dark_palette(app)
+
+    # If AuraWall is already running in background, forward command instead of duplicating
+    if _forward_to_running_instance(args):
+        return 0
+
+    config = load_config()
+    if args.stop or args.quit:
+        config.active_wallpapers.clear()
+        save_config(config)
+        return 0
+
+    # Keep running continuously in background when Control Panel window is closed
+    app.setQuitOnLastWindowClosed(False)
     tray_available = QSystemTrayIcon.isSystemTrayAvailable()
-    app.setQuitOnLastWindowClosed(not tray_available)
 
     platform_info = detect_platform()
     embedder = create_embedder(platform_info)
     manager = WallpaperManager(embedder=embedder, config=config)
+    screensaver = ScreensaverController(manager=manager)
 
     window = MainWindow(manager=manager, config=config, platform_info=platform_info)
     tray = AuraTrayIcon(parent=window)
+    ipc = SingleInstanceServer(parent=window)
+    ipc.start()
 
     def show_window() -> None:
         window.showNormal()
         window.raise_()
         window.activateWindow()
 
+    def start_screensaver() -> None:
+        library = load_all_wallpapers(config)
+        target = None
+        if config.screensaver_wallpaper_id:
+            target = next((w for w in library if w.id == config.screensaver_wallpaper_id), None)
+        if target is None:
+            active = manager.active_wallpaper_items()
+            target = active[0] if active else (library[0] if library else None)
+        if target is not None:
+            screensaver.start(target)
+
     def quit_app() -> None:
+        screensaver.stop()
+        ipc.stop()
         manager.shutdown()
         if tray_available:
             tray.hide()
         window.force_close()
         app.quit()
+
+    def on_ipc_command(cmd: dict) -> None:
+        action = cmd.get("action")
+        if action == "show":
+            show_window()
+        elif action == "quit":
+            quit_app()
+        elif action == "stop":
+            manager.stop_all()
+        elif action == "pause":
+            manager.set_manual_pause(True)
+        elif action == "resume":
+            manager.set_manual_pause(False)
+        elif action == "screensaver":
+            start_screensaver()
+        elif action == "apply":
+            wid = str(cmd.get("id", ""))
+            mon = str(cmd.get("monitor", "ALL"))
+            library = load_all_wallpapers(config)
+            match = next((w for w in library if w.id == wid or w.title.lower() == wid.lower()), None)
+            if match is not None:
+                manager.apply_wallpaper(match, monitor_name=mon)
+        elif action == "setprop":
+            for kv in cmd.get("props", []):
+                if "=" in kv:
+                    k, v = kv.split("=", 1)
+                    for item in manager.active_wallpaper_items():
+                        manager.update_property(item, k.strip(), _coerce_prop_value(v.strip()))
 
     def on_tray_activated(reason: QSystemTrayIcon.ActivationReason) -> None:
         if reason in (
@@ -116,12 +199,16 @@ def main(argv: list[str] | None = None) -> int:
     def sync_tray_pause(paused: bool) -> None:
         tray.action_pause.setText("Resume" if paused else "Pause")
 
+    ipc.command_received.connect(on_ipc_command)
     manager.pause_changed.connect(sync_tray_pause)
+    window.settings_page.screensaver_preview_requested.connect(start_screensaver)
     window.quit_requested.connect(quit_app)
 
     if tray_available:
         tray.action_open.triggered.connect(show_window)
         tray.action_pause.triggered.connect(window.toggle_pause)
+        tray.action_next.triggered.connect(window.next_wallpaper)
+        tray.action_screensaver.triggered.connect(start_screensaver)
         tray.action_stop.triggered.connect(manager.stop_all)
         tray.action_quit.triggered.connect(quit_app)
         tray.activated.connect(on_tray_activated)
@@ -143,12 +230,14 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.pause:
         manager.set_manual_pause(True)
+    if args.screensaver:
+        start_screensaver()
 
     window.library_page.update_active_markers(config.active_wallpapers)
     window._sync_now_playing_identity()
 
     start_min = args.minimized or config.start_minimized
-    if not start_min or not tray_available:
+    if not start_min:
         window.show()
 
     return app.exec()

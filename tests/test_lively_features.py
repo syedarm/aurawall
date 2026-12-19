@@ -17,6 +17,7 @@ from aurawall.config import (
     load_saved_property_values,
     save_property_values,
 )
+from aurawall.ipc import SingleInstanceServer, send_ipc_command
 from aurawall.models import (
     AppConfig,
     MonitorLayout,
@@ -28,6 +29,7 @@ from aurawall.models import (
 )
 from aurawall.platform_utils import PlatformInfo
 from aurawall.renderer.manager import SPAN_KEY, WallpaperManager
+from aurawall.renderer.screensaver import ScreensaverController, get_system_idle_seconds
 from aurawall.telemetry import SystemMetricsProvider
 from aurawall.ui.customize_drawer import CustomizeDrawer
 from aurawall.ui.pages import MonitorTopologyPage, SettingsPage
@@ -200,7 +202,37 @@ def test_system_metrics_and_cli_args() -> None:
     snap = SystemMetricsProvider().snapshot()
     assert "CurrentCpu" in snap and "CurrentMemory" in snap and "TotalMemory" in snap
 
-    args = parse_cli_args(["--minimized", "--apply", "builtin:matrix_rain", "--setprop", "speed=4"])
+    args = parse_cli_args(["--minimized", "--apply", "builtin:matrix_rain", "--setprop", "speed=4", "--screensaver"])
     assert args.minimized is True
     assert args.apply == "builtin:matrix_rain"
     assert args.setprop == ["speed=4"]
+    assert args.screensaver is True
+
+
+def test_ipc_and_screensaver_idle(tmp_path: Path, monkeypatch) -> None:
+    import threading
+    from PySide6.QtCore import QTimer
+
+    app = _ensure_app()
+    server = SingleInstanceServer("aurawall-test-ipc")
+    assert server.start() is True
+    received: list[dict] = []
+    server.command_received.connect(lambda cmd: (received.append(cmd), app.quit()))
+
+    t = threading.Thread(
+        target=lambda: send_ipc_command({"action": "show"}, server_name="aurawall-test-ipc"),
+        daemon=True,
+    )
+    QTimer.singleShot(30, t.start)
+    QTimer.singleShot(1500, app.quit)
+    app.exec()
+    t.join(timeout=1.0)
+    server.stop()
+    assert received == [{"action": "show"}]
+
+    assert get_system_idle_seconds() >= 0.0
+    info = PlatformInfo("linux", "kali", "XFCE", "x11")
+    mgr = WallpaperManager(LinuxDesktopEmbedder(info), AppConfig())
+    ss = ScreensaverController(mgr)
+    assert ss.is_active() is False
+    mgr.shutdown()

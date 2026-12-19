@@ -584,6 +584,7 @@ class NavigationRail(QFrame):
     """Collapsible 56px <-> 200px Fluent NavigationView sidebar with animated pill."""
 
     page_selected = Signal(int)
+    quit_clicked = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -626,6 +627,13 @@ class NavigationRail(QFrame):
         self._nav_buttons.append(btn_settings)
         layout.addWidget(btn_settings)
 
+        self._btn_quit = _NavButton("x", "Quit Engine", self)
+        self._btn_quit.setCheckable(False)
+        self._btn_quit.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self._btn_quit.setToolTip("Stop live wallpapers and exit background engine")
+        self._btn_quit.clicked.connect(self.quit_clicked.emit)
+        layout.addWidget(self._btn_quit)
+
         self._nav_buttons[0].setChecked(True)
         self._group.idClicked.connect(self._on_id_clicked)
 
@@ -653,7 +661,7 @@ class NavigationRail(QFrame):
             return
         self._expanded = expanded
         target_w = 200 if expanded else 56
-        for b in [self._btn_menu, *self._nav_buttons]:
+        for b in [self._btn_menu, self._btn_quit, *self._nav_buttons]:
             b.set_expanded(expanded)
         if not animate:
             self.setMinimumWidth(target_w)
