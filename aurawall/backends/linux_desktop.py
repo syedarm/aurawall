@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import re
 import shutil
 import subprocess
@@ -80,6 +81,7 @@ class LinuxDesktopEmbedder(DesktopEmbedder):
         window: "QWidget",
         screen_geometry: "QRect",
         screen_name: str | None = None,
+        mouse_interaction: bool = False,
     ) -> None:
         from PySide6.QtCore import Qt, QTimer
 
@@ -87,21 +89,21 @@ class LinuxDesktopEmbedder(DesktopEmbedder):
             Qt.WindowType.FramelessWindowHint
             | Qt.WindowType.WindowStaysOnBottomHint
             | Qt.WindowType.WindowDoesNotAcceptFocus
-            | Qt.WindowType.WindowTransparentForInput
         )
+        if not mouse_interaction:
+            flags |= Qt.WindowType.WindowTransparentForInput
         if self.platform_info.session_type == "x11":
             flags |= Qt.WindowType.Tool
 
         window.setWindowFlags(flags)
         window.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
-        window.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        window.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, not mouse_interaction)
         window.setGeometry(screen_geometry)
         window.show()
 
         if self.platform_info.session_type == "x11":
             win_id = int(window.winId())
             self._apply_x11_desktop_hints(win_id)
-            # Re-apply after WM finishes mapping window (prevents race on xfwm4/muffin/mutter)
             QTimer.singleShot(120, lambda wid=win_id: self._apply_x11_desktop_hints(wid))
         else:
             window.lower()
@@ -109,9 +111,9 @@ class LinuxDesktopEmbedder(DesktopEmbedder):
     def detach(self, window: "QWidget") -> None:
         window.close()
 
-    def is_fullscreen_app_active(self) -> bool:
+    def _active_x11_wm_state(self) -> str:
         if self.platform_info.session_type != "x11" or not self._has_xprop:
-            return False
+            return ""
         try:
             root_out = subprocess.check_output(
                 ["xprop", "-root", "_NET_ACTIVE_WINDOW"],
@@ -120,20 +122,29 @@ class LinuxDesktopEmbedder(DesktopEmbedder):
                 timeout=1.0,
             )
             match = re.search(r"0x[0-9a-fA-F]+", root_out)
-            if not match:
-                return False
-            active_id = match.group(0)
-            if active_id == "0x0":
-                return False
-            state_out = subprocess.check_output(
-                ["xprop", "-id", active_id, "_NET_WM_STATE"],
+            if not match or match.group(0) == "0x0":
+                return ""
+            return subprocess.check_output(
+                ["xprop", "-id", match.group(0), "_NET_WM_STATE"],
                 text=True,
                 stderr=subprocess.DEVNULL,
                 timeout=1.0,
             )
-            return "_NET_WM_STATE_FULLSCREEN" in state_out
         except (OSError, subprocess.SubprocessError):
-            return False
+            return ""
+
+    def is_fullscreen_app_active(self) -> bool:
+        return "_NET_WM_STATE_FULLSCREEN" in self._active_x11_wm_state()
+
+    def is_maximized_app_active(self) -> bool:
+        state = self._active_x11_wm_state()
+        return (
+            "_NET_WM_STATE_MAXIMIZED_HORZ" in state
+            and "_NET_WM_STATE_MAXIMIZED_VERT" in state
+        )
+
+    def is_remote_session(self) -> bool:
+        return bool(os.environ.get("XRDP_SESSION") or os.environ.get("SSH_CONNECTION"))
 
     def capability_notes(self) -> str:
         session = self.platform_info.session_type

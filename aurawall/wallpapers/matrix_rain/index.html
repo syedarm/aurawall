@@ -12,36 +12,88 @@
 <script>
 const canvas = document.getElementById('c');
 const ctx = canvas.getContext('2d');
-const chars = 'アァカサタナハマヤャラワガザダバパイィキシチニヒミリヰギジヂビピウゥクスツヌフムユュルグズヅブプエェケセテネヘメレヱゲゼデベペオォコソトノホモヨョロヲゴゾドボポ0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
-const fontSize = 16;
+const charsets = [
+  'アァカサタナハマヤャラワガザダバパイィキシチニヒミリヰギジヂビピウゥクスツヌフムユュルグズヅブプエェケセテネヘメレヱゲゼデベペオォコソトノホモヨョロヲゴゾドボポ0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ',
+  '01',
+  '0123456789ABCDEF'
+];
+
+let cfg = {
+  rainColor: '#00FF88',
+  bgColor: '#000000',
+  fontSize: 16,
+  speed: 2,
+  trailFade: 6,
+  charset: 0,
+  audioBoost: true
+};
+
 let columns = 0;
 let drops = [];
+let frameTick = 0;
+let audioEnergy = 0;
+
+function hexToRgba(hex, alpha) {
+  const clean = hex.replace('#', '');
+  const r = parseInt(clean.substring(0, 2), 16) || 0;
+  const g = parseInt(clean.substring(2, 4), 16) || 0;
+  const b = parseInt(clean.substring(4, 6), 16) || 0;
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
 
 function resize() {
   canvas.width = window.innerWidth;
   canvas.height = window.innerHeight;
-  columns = Math.floor(canvas.width / fontSize);
+  columns = Math.max(1, Math.floor(canvas.width / cfg.fontSize));
   drops = Array(columns).fill(1).map(() => Math.floor(Math.random() * -50));
 }
 window.addEventListener('resize', resize);
 resize();
+
+function livelyPropertyListener(name, val) {
+  if (name === 'resetRain') {
+    resize();
+    return;
+  }
+  cfg[name] = val;
+  if (name === 'fontSize') {
+    resize();
+  }
+}
+
+function livelyAudioListener(audioArray) {
+  if (!cfg.audioBoost || !audioArray || !audioArray.length) { audioEnergy = 0; return; }
+  let sum = 0;
+  for (let i = 0; i < Math.min(24, audioArray.length); i++) sum += audioArray[i];
+  audioEnergy = Math.min(1, sum / 10);
+}
 
 function draw() {
   if (window.__aurawallPaused) {
     setTimeout(() => requestAnimationFrame(draw), 250);
     return;
   }
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.06)';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.fillStyle = '#00FF88';
-  ctx.font = fontSize + 'px monospace';
-  for (let i = 0; i < drops.length; i++) {
-    const text = chars[Math.floor(Math.random() * chars.length)];
-    ctx.fillText(text, i * fontSize, drops[i] * fontSize);
-    if (drops[i] * fontSize > canvas.height && Math.random() > 0.975) {
-      drops[i] = 0;
+  frameTick++;
+  const skip = Math.max(1, 6 - Number(cfg.speed));
+  if (frameTick % skip === 0) {
+    ctx.fillStyle = hexToRgba(cfg.bgColor, Math.max(0.02, Math.min(0.3, cfg.trailFade / 100)));
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    const activeChars = charsets[cfg.charset] || charsets[0];
+    ctx.shadowBlur = cfg.audioBoost ? audioEnergy * 18 : 0;
+    ctx.shadowColor = cfg.rainColor;
+    ctx.fillStyle = cfg.rainColor;
+    ctx.font = cfg.fontSize + 'px monospace';
+
+    for (let i = 0; i < drops.length; i++) {
+      const text = activeChars[Math.floor(Math.random() * activeChars.length)];
+      ctx.fillText(text, i * cfg.fontSize, drops[i] * cfg.fontSize);
+      if (drops[i] * cfg.fontSize > canvas.height && Math.random() > 0.975) {
+        drops[i] = 0;
+      }
+      drops[i]++;
     }
-    drops[i]++;
+    ctx.shadowBlur = 0;
   }
   requestAnimationFrame(draw);
 }

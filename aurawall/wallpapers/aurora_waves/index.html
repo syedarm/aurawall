@@ -13,31 +13,78 @@
 const canvas = document.getElementById('c');
 const ctx = canvas.getContext('2d');
 let t = 0;
+let stars = [];
+let audioLevel = 0;
+
+let cfg = {
+  color1: '#00FFC6',
+  color2: '#6C5CE7',
+  color3: '#00B8FF',
+  waveSpeed: 1.0,
+  amplitude: 100,
+  showStars: true
+};
+
+function hexToRgba(hex, alpha) {
+  const clean = hex.replace('#', '');
+  const r = parseInt(clean.substring(0, 2), 16) || 0;
+  const g = parseInt(clean.substring(2, 4), 16) || 0;
+  const b = parseInt(clean.substring(4, 6), 16) || 0;
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
 
 function resize() {
   canvas.width = window.innerWidth;
   canvas.height = window.innerHeight;
+  stars = Array.from({ length: 90 }, () => ({
+    x: Math.random() * canvas.width,
+    y: Math.random() * canvas.height * 0.7,
+    r: Math.random() * 1.6 + 0.4,
+    phase: Math.random() * Math.PI * 2
+  }));
 }
 window.addEventListener('resize', resize);
 resize();
 
-const ribbons = [
-  { color: 'rgba(0, 255, 198, 0.22)', amp: 90, freq: 0.0022, speed: 0.012, y: 0.42 },
-  { color: 'rgba(108, 92, 231, 0.26)', amp: 120, freq: 0.0017, speed: 0.009, y: 0.52 },
-  { color: 'rgba(0, 184, 255, 0.18)', amp: 70, freq: 0.0028, speed: 0.015, y: 0.62 }
-];
+function livelyPropertyListener(name, val) {
+  cfg[name] = val;
+}
+
+function livelyAudioListener(audioArray) {
+  if (!audioArray || !audioArray.length) return;
+  let sum = 0;
+  for (let i = 0; i < Math.min(20, audioArray.length); i++) sum += audioArray[i];
+  audioLevel = Math.min(1.0, sum / 8);
+}
 
 function draw() {
   if (window.__aurawallPaused) {
     setTimeout(() => requestAnimationFrame(draw), 250);
     return;
   }
-  t += 1;
+  t += Number(cfg.waveSpeed || 1);
   const g = ctx.createLinearGradient(0, 0, 0, canvas.height);
   g.addColorStop(0, '#050814');
   g.addColorStop(1, '#0d1428');
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  if (cfg.showStars) {
+    for (const s of stars) {
+      const a = 0.35 + 0.45 * Math.sin(t * 0.02 + s.phase);
+      ctx.fillStyle = `rgba(255,255,255,${a.toFixed(2)})`;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  const baseAmp = Number(cfg.amplitude || 100) * (1 + audioLevel * 0.45);
+  const ribbons = [
+    { color: hexToRgba(cfg.color1, 0.24), amp: baseAmp * 0.9, freq: 0.0022, speed: 0.012, y: 0.42 },
+    { color: hexToRgba(cfg.color2, 0.28), amp: baseAmp * 1.15, freq: 0.0017, speed: 0.009, y: 0.52 },
+    { color: hexToRgba(cfg.color3, 0.20), amp: baseAmp * 0.75, freq: 0.0028, speed: 0.015, y: 0.62 }
+  ];
 
   for (const r of ribbons) {
     ctx.beginPath();

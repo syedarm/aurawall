@@ -17,15 +17,27 @@ logger = logging.getLogger(__name__)
 
 SM_XVIRTUALSCREEN = 76
 SM_YVIRTUALSCREEN = 77
+SM_CXVIRTUALSCREEN = 78
+SM_CYVIRTUALSCREEN = 79
+SM_REMOTESESSION = 0x1000
 SMTO_NORMAL = 0x0000
 GWL_EXSTYLE = -20
 WS_EX_TOOLWINDOW = 0x00000080
 WS_EX_NOACTIVATE = 0x08000000
+WS_EX_TRANSPARENT = 0x00000020
 MONITOR_DEFAULTTONEAREST = 2
 DWMWA_CLOAKED = 14
 SPI_SETDESKWALLPAPER = 0x0014
 SPIF_SENDCHANGE = 0x0002
 CCHDEVICENAME = 32
+_SHELL_CLASSES = {
+    "Progman",
+    "WorkerW",
+    "Shell_TrayWnd",
+    "Shell_SecondaryTrayWnd",
+    "NotifyIconOverflowWindow",
+    "Windows.UI.Core.CoreWindow",
+}
 
 
 class MONITORINFOEXW(ctypes.Structure):
@@ -59,7 +71,6 @@ class WindowsWorkerWEmbedder(DesktopEmbedder):
             return None, None
 
         result = ctypes.c_ulong(0)
-        # Spawn WorkerW behind desktop icons (works on Win10 and Win11)
         self._user32.SendMessageTimeoutW(
             progman,
             0x052C,
@@ -89,7 +100,6 @@ class WindowsWorkerWEmbedder(DesktopEmbedder):
             self._last_mode = "WorkerW"
             return holder["workerw"], holder["shell"]
 
-        # Windows 11 24H2 fallback: WorkerW is often a child of Progman below SHELLDLL_DefView
         shell_in_progman = holder["shell"] or self._user32.FindWindowExW(
             progman, 0, "SHELLDLL_DefView", None
         )
@@ -116,7 +126,14 @@ class WindowsWorkerWEmbedder(DesktopEmbedder):
         screen_geometry: "QRect",
         dpr: float,
     ) -> tuple[int, int, int, int]:
-        """Resolve exact Win32 physical pixel bounds for the target monitor."""
+        if screen_name == "__SPAN__":
+            vx = self._user32.GetSystemMetrics(SM_XVIRTUALSCREEN)
+            vy = self._user32.GetSystemMetrics(SM_YVIRTUALSCREEN)
+            vw = self._user32.GetSystemMetrics(SM_CXVIRTUALSCREEN)
+            vh = self._user32.GetSystemMetrics(SM_CYVIRTUALSCREEN)
+            if vw > 0 and vh > 0:
+                return (vx, vy, vw, vh)
+
         hmon = self._user32.MonitorFromPoint(
             wintypes.POINT(screen_geometry.x(), screen_geometry.y()),
             MONITOR_DEFAULTTONEAREST,
@@ -140,14 +157,16 @@ class WindowsWorkerWEmbedder(DesktopEmbedder):
         window: "QWidget",
         screen_geometry: "QRect",
         screen_name: str | None = None,
+        mouse_interaction: bool = False,
     ) -> None:
         from PySide6.QtCore import Qt
 
-        window.setWindowFlags(
-            Qt.WindowType.FramelessWindowHint
-            | Qt.WindowType.Tool
-            | Qt.WindowType.WindowTransparentForInput
-        )
+        flags = Qt.WindowType.FramelessWindowHint | Qt.WindowType.Tool
+        if not mouse_interaction:
+            flags |= Qt.WindowType.WindowTransparentForInput
+
+        window.setWindowFlags(flags)
+        window.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, not mouse_interaction)
         window.setGeometry(screen_geometry)
         window.show()
 
@@ -183,7 +202,12 @@ class WindowsWorkerWEmbedder(DesktopEmbedder):
             logger.warning("WorkerW not found; using lowered frameless window fallback.")
 
         ex_style = self._user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
-        self._user32.SetWindowLongW(hwnd, GWL_EXSTYLE, ex_style | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)
+        new_style = ex_style | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
+        if not mouse_interaction:
+            new_style |= WS_EX_TRANSPARENT
+        else:
+            new_style &= ~WS_EX_TRANSPARENT
+        self._user32.SetWindowLongW(hwnd, GWL_EXSTYLE, new_style)
 
     def detach(self, window: "QWidget") -> None:
         try:
@@ -197,32 +221,28 @@ class WindowsWorkerWEmbedder(DesktopEmbedder):
             self._user32.InvalidateRect(self._workerw, None, True)
             self._user32.SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, None, SPIF_SENDCHANGE)
 
+    def _valid_foreground_hwnd(self) -> int | None:
+        fg = self._user32.GetForegroundWindow()
+        if not fg or not self._user32.IsWindowVisible(fg) or self._user32.IsIconic(fg):
+            return None
+
+        if self._dwmapi is not None:
+            cloaked = ctypes.c_int(0)
+            if self._dwmapi.DwmGetWindowAttribute(
+                fg, DWMWA_CLOAKED, ctypes.byref(cloaked), ctypes.sizeof(cloaked)
+            ) == 0 and cloaked.value != 0:
+                return None
+
+        class_buf = ctypes.create_unicode_buffer(256)
+        self._user32.GetClassNameW(fg, class_buf, 256)
+        if class_buf.value in _SHELL_CLASSES:
+            return None
+        return fg
+
     def is_fullscreen_app_active(self) -> bool:
         try:
-            fg = self._user32.GetForegroundWindow()
+            fg = self._valid_foreground_hwnd()
             if not fg:
-                return False
-
-            if not self._user32.IsWindowVisible(fg) or self._user32.IsIconic(fg):
-                return False
-
-            if self._dwmapi is not None:
-                cloaked = ctypes.c_int(0)
-                if self._dwmapi.DwmGetWindowAttribute(
-                    fg, DWMWA_CLOAKED, ctypes.byref(cloaked), ctypes.sizeof(cloaked)
-                ) == 0 and cloaked.value != 0:
-                    return False
-
-            class_buf = ctypes.create_unicode_buffer(256)
-            self._user32.GetClassNameW(fg, class_buf, 256)
-            if class_buf.value in {
-                "Progman",
-                "WorkerW",
-                "Shell_TrayWnd",
-                "Shell_SecondaryTrayWnd",
-                "NotifyIconOverflowWindow",
-                "Windows.UI.Core.CoreWindow",
-            }:
                 return False
 
             rect = wintypes.RECT()
@@ -245,6 +265,21 @@ class WindowsWorkerWEmbedder(DesktopEmbedder):
                 and rect.right >= mr.right
                 and rect.bottom >= mr.bottom
             )
+        except Exception:
+            return False
+
+    def is_maximized_app_active(self) -> bool:
+        try:
+            fg = self._valid_foreground_hwnd()
+            if not fg:
+                return False
+            return bool(self._user32.IsZoomed(fg))
+        except Exception:
+            return False
+
+    def is_remote_session(self) -> bool:
+        try:
+            return bool(self._user32.GetSystemMetrics(SM_REMOTESESSION))
         except Exception:
             return False
 

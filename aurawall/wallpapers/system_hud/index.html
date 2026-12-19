@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<style>
+  html, body { margin: 0; padding: 0; overflow: hidden; background: #0a0d16; width: 100%; height: 100%; font-family: "Segoe UI", "Ubuntu", monospace; color: #e6e8f0; }
+  canvas { display: block; width: 100%; height: 100%; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+let cfg = {
+  accentColor: '#00F5D4',
+  secondaryColor: '#7B61FF',
+  titleText: 'AURAWALL // SYSTEM TELEMETRY',
+  showClock: true,
+  barCount: 64
+};
+let spectrum = new Array(128).fill(0);
+let sysInfo = { CurrentCpu: 0, CurrentMemory: 0, TotalMemory: 0, MemoryAvailable: 0, NameCpu: 'CPU' };
+
+function resize() {
+  canvas.width = window.innerWidth;
+  canvas.height = window.innerHeight;
+}
+window.addEventListener('resize', resize);
+resize();
+
+function livelyPropertyListener(name, val) {
+  cfg[name] = val;
+}
+
+function livelyAudioListener(audioArray) {
+  if (Array.isArray(audioArray) && audioArray.length > 0) {
+    spectrum = audioArray;
+  }
+}
+
+function livelySystemInformation(dataStr) {
+  try {
+    sysInfo = JSON.parse(dataStr);
+  } catch (_) {}
+}
+
+function drawRing(cx, cy, radius, pct, label, sub, color) {
+  ctx.lineWidth = 10;
+  ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+  ctx.stroke();
+
+  const end = -Math.PI / 2 + (Math.max(0, Math.min(100, pct)) / 100) * Math.PI * 2;
+  ctx.strokeStyle = color;
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius, -Math.PI / 2, end);
+  ctx.stroke();
+
+  ctx.fillStyle = '#E6E8F0';
+  ctx.font = 'bold 22px monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText(`${Math.round(pct)}%`, cx, cy + 6);
+
+  ctx.fillStyle = '#949BB3';
+  ctx.font = '12px monospace';
+  ctx.fillText(label, cx, cy + radius + 24);
+  if (sub) ctx.fillText(sub, cx, cy + radius + 40);
+}
+
+function draw() {
+  if (window.__aurawallPaused) {
+    setTimeout(() => requestAnimationFrame(draw), 250);
+    return;
+  }
+  const w = canvas.width, h = canvas.height;
+  const grad = ctx.createRadialGradient(w / 2, h / 2, 40, w / 2, h / 2, Math.max(w, h) * 0.7);
+  grad.addColorStop(0, '#13192b');
+  grad.addColorStop(1, '#070910');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+
+  // Header label
+  ctx.fillStyle = cfg.accentColor;
+  ctx.font = 'bold 14px monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText(String(cfg.titleText || ''), w / 2, 56);
+
+  // Clock
+  if (cfg.showClock) {
+    const now = new Date();
+    const timeStr = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = 'bold 54px monospace';
+    ctx.fillText(timeStr, w / 2, h * 0.28);
+  }
+
+  // CPU & RAM Rings
+  const cpuPct = Number(sysInfo.CurrentCpu || 0);
+  const memPct = Number(sysInfo.CurrentMemory || 0);
+  const memUsedGb = sysInfo.TotalMemory ? ((sysInfo.TotalMemory - sysInfo.MemoryAvailable) / 1024).toFixed(1) : '0';
+  const memTotalGb = sysInfo.TotalMemory ? (sysInfo.TotalMemory / 1024).toFixed(1) : '0';
+  drawRing(w / 2 - 120, h * 0.50, 58, cpuPct, 'CPU LOAD', String(sysInfo.NameCpu || '').slice(0, 20), cfg.accentColor);
+  drawRing(w / 2 + 120, h * 0.50, 58, memPct, 'RAM USAGE', `${memUsedGb}/${memTotalGb} GB`, cfg.secondaryColor);
+
+  // Spectrum bars along bottom
+  const count = Math.max(16, Number(cfg.barCount || 64));
+  const barAreaW = Math.min(w * 0.8, 920);
+  const startX = (w - barAreaW) / 2;
+  const barW = barAreaW / count;
+  const baseY = h * 0.88;
+  for (let i = 0; i < count; i++) {
+    const sIdx = Math.floor((i / count) * spectrum.length);
+    const amp = Math.max(0.03, Number(spectrum[sIdx] || 0));
+    const bh = amp * 130;
+    ctx.fillStyle = i % 2 === 0 ? cfg.accentColor : cfg.secondaryColor;
+    ctx.fillRect(startX + i * barW + 2, baseY - bh, Math.max(2, barW - 4), bh);
+  }
+
+  requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
+</script>
+</body>
+</html>

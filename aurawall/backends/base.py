@@ -19,6 +19,7 @@ class DesktopEmbedder(ABC):
         window: "QWidget",
         screen_geometry: "QRect",
         screen_name: str | None = None,
+        mouse_interaction: bool = False,
     ) -> None:
         """Attach and position the wallpaper window on the given monitor geometry."""
 
@@ -28,6 +29,14 @@ class DesktopEmbedder(ABC):
 
     def is_fullscreen_app_active(self) -> bool:
         """Return True if a foreground app is currently fullscreen."""
+        return False
+
+    def is_maximized_app_active(self) -> bool:
+        """Return True if a foreground app is maximized."""
+        return False
+
+    def is_remote_session(self) -> bool:
+        """Return True if running inside an active Remote Desktop session."""
         return False
 
     def capability_notes(self) -> str:

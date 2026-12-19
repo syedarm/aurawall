@@ -1,0 +1,51 @@
+{
+  "rainColor": {
+    "type": "color",
+    "text": "Rain Color",
+    "value": "#00FF88"
+  },
+  "bgColor": {
+    "type": "color",
+    "text": "Background Color",
+    "value": "#000000"
+  },
+  "fontSize": {
+    "type": "slider",
+    "text": "Font Size",
+    "min": 10,
+    "max": 32,
+    "step": 1,
+    "value": 16
+  },
+  "speed": {
+    "type": "slider",
+    "text": "Fall Speed",
+    "min": 1,
+    "max": 5,
+    "step": 1,
+    "value": 2
+  },
+  "trailFade": {
+    "type": "slider",
+    "text": "Trail Length",
+    "min": 2,
+    "max": 20,
+    "step": 1,
+    "value": 6
+  },
+  "charset": {
+    "type": "dropdown",
+    "text": "Character Set",
+    "value": 0,
+    "items": ["Katakana + Latin", "Binary (0/1)", "Hexadecimal"]
+  },
+  "audioBoost": {
+    "type": "checkbox",
+    "text": "Audio-Reactive Brightness",
+    "value": true
+  },
+  "resetRain": {
+    "type": "button",
+    "text": "Reset Rain Drops"
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "AppVersion": "1.0.0",
+  "Title": "Cyber Grid",
+  "Desc": "Synthwave neon perspective grid with glowing horizon and customizable palette.",
+  "Author": "AuraWall",
+  "FileName": "index.html",
+  "Type": 1,
+  "Arguments": "--audio"
+}

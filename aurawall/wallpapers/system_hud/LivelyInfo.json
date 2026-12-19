@@ -1,0 +1,9 @@
+{
+  "AppVersion": "1.0.0",
+  "Title": "Audio & System HUD",
+  "Desc": "Live CPU/RAM telemetry ring, clock, and audio-reactive spectrum visualizer.",
+  "Author": "AuraWall",
+  "FileName": "index.html",
+  "Type": 2,
+  "Arguments": "--audio --system-information"
+}

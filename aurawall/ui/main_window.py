@@ -1,4 +1,4 @@
-"""Main control panel window for AuraWall."""
+"""Main control panel window for AuraWall (Lively Wallpaper compatible)."""
 
 from __future__ import annotations
 
@@ -6,14 +6,16 @@ from pathlib import Path
 import uuid
 
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QDragEnterEvent, QDropEvent
 from PySide6.QtWidgets import (
-    QCheckBox,
     QComboBox,
     QFileDialog,
     QFrame,
     QGridLayout,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
+    QLineEdit,
     QMainWindow,
     QMessageBox,
     QPushButton,
@@ -24,20 +26,34 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from aurawall.config import load_all_wallpapers, save_config, set_autostart
-from aurawall.models import AppConfig, WallpaperItem, WallpaperType
+from aurawall.config import (
+    export_wallpaper_archive,
+    import_wallpaper_archive,
+    load_all_wallpapers,
+    load_lively_properties,
+    parse_wallpaper_directory,
+    save_config,
+)
+from aurawall.models import (
+    AppConfig,
+    WallpaperItem,
+    WallpaperType,
+    normalize_wallpaper_url,
+)
 from aurawall.platform_utils import PlatformInfo
 from aurawall.renderer.manager import WallpaperManager
+from aurawall.ui.customize_dialog import CustomizeDialog
+from aurawall.ui.settings_dialog import SettingsDialog
 from aurawall.ui.tray import create_app_icon
 
 
 DARK_STYLESHEET = """
-QMainWindow, QWidget#RootWidget {
+QMainWindow, QWidget#RootWidget, QDialog {
     background-color: #0F111A;
     color: #E6E8F0;
     font-family: "Segoe UI", "Inter", "Ubuntu", sans-serif;
 }
-QFrame#HeaderBar, QFrame#FooterBar {
+QFrame#HeaderBar, QFrame#FooterBar, QFrame#FilterBar {
     background-color: #161925;
     border: 1px solid #252A3D;
     border-radius: 12px;
@@ -55,7 +71,7 @@ QPushButton {
     color: #E6E8F0;
     border: 1px solid #353D5A;
     border-radius: 8px;
-    padding: 7px 14px;
+    padding: 6px 12px;
     font-weight: 600;
 }
 QPushButton:hover {
@@ -77,12 +93,40 @@ QPushButton#DangerButton {
 QPushButton#DangerButton:hover {
     background-color: #522833;
 }
-QComboBox {
+QComboBox, QLineEdit {
     background-color: #22273A;
     color: #E6E8F0;
     border: 1px solid #353D5A;
     border-radius: 8px;
     padding: 6px 10px;
+}
+QGroupBox {
+    border: 1px solid #272D42;
+    border-radius: 10px;
+    margin-top: 10px;
+    padding-top: 12px;
+    font-weight: 700;
+}
+QGroupBox::title {
+    subcontrol-origin: margin;
+    left: 12px;
+    padding: 0 6px;
+}
+QTabWidget::pane {
+    border: 1px solid #272D42;
+    border-radius: 8px;
+    padding: 8px;
+}
+QTabBar::tab {
+    background-color: #161925;
+    color: #949BB3;
+    padding: 8px 14px;
+    border-top-left-radius: 8px;
+    border-top-right-radius: 8px;
+}
+QTabBar::tab:selected {
+    background-color: #252B40;
+    color: #FFFFFF;
 }
 QLabel#BadgeLabel {
     background-color: #262C44;
@@ -100,7 +144,7 @@ QLabel#MutedLabel {
 
 
 class MainWindow(QMainWindow):
-    """AuraWall desktop control panel."""
+    """AuraWall desktop control panel with gallery, drag-drop, customization, and settings."""
 
     quit_requested = Signal()
 
@@ -119,8 +163,9 @@ class MainWindow(QMainWindow):
 
         self.setWindowTitle("AuraWall — Live Wallpaper Engine")
         self.setWindowIcon(create_app_icon())
-        self.setMinimumSize(940, 620)
-        self.resize(980, 680)
+        self.setMinimumSize(960, 640)
+        self.resize(1040, 700)
+        self.setAcceptDrops(True)
         self.setStyleSheet(DARK_STYLESHEET)
 
         root = QWidget(self)
@@ -129,9 +174,10 @@ class MainWindow(QMainWindow):
 
         main_layout = QVBoxLayout(root)
         main_layout.setContentsMargins(16, 16, 16, 16)
-        main_layout.setSpacing(12)
+        main_layout.setSpacing(10)
 
         main_layout.addWidget(self._build_header())
+        main_layout.addWidget(self._build_filter_bar())
         main_layout.addWidget(self._build_library_area(), stretch=1)
         main_layout.addWidget(self._build_footer())
 
@@ -144,6 +190,7 @@ class MainWindow(QMainWindow):
         header.setObjectName("HeaderBar")
         layout = QHBoxLayout(header)
         layout.setContentsMargins(16, 12, 16, 12)
+        layout.setSpacing(10)
 
         title_col = QVBoxLayout()
         title_lbl = QLabel("AuraWall")
@@ -166,12 +213,45 @@ class MainWindow(QMainWindow):
             )
         layout.addWidget(self.monitor_combo)
 
-        btn_add = QPushButton("+ Add Wallpaper")
-        btn_add.setObjectName("PrimaryButton")
-        btn_add.clicked.connect(self._add_wallpaper_dialog)
-        layout.addWidget(btn_add)
+        btn_add_file = QPushButton("+ Add File / Zip")
+        btn_add_file.setObjectName("PrimaryButton")
+        btn_add_file.clicked.connect(self._add_wallpaper_dialog)
+        layout.addWidget(btn_add_file)
+
+        btn_add_url = QPushButton("+ Add URL / Shadertoy")
+        btn_add_url.clicked.connect(self._add_url_dialog)
+        layout.addWidget(btn_add_url)
+
+        btn_settings = QPushButton("Settings")
+        btn_settings.clicked.connect(self._open_settings)
+        layout.addWidget(btn_settings)
 
         return header
+
+    def _build_filter_bar(self) -> QFrame:
+        bar = QFrame()
+        bar.setObjectName("FilterBar")
+        layout = QHBoxLayout(bar)
+        layout.setContentsMargins(14, 8, 14, 8)
+        layout.setSpacing(10)
+
+        self.search_edit = QLineEdit()
+        self.search_edit.setPlaceholderText("Search wallpapers or drag & drop files / .zip / URLs here...")
+        self.search_edit.textChanged.connect(self._refresh_cards)
+        layout.addWidget(self.search_edit, stretch=1)
+
+        layout.addWidget(QLabel("Type:"))
+        self.type_filter = QComboBox()
+        self.type_filter.addItem("All Types", "all")
+        self.type_filter.addItem("Web / Shaders", WallpaperType.WEB.value)
+        self.type_filter.addItem("Video", WallpaperType.VIDEO.value)
+        self.type_filter.addItem("URL / Stream", WallpaperType.URL.value)
+        self.type_filter.addItem("GIF", WallpaperType.GIF.value)
+        self.type_filter.addItem("Image", WallpaperType.IMAGE.value)
+        self.type_filter.currentIndexChanged.connect(self._refresh_cards)
+        layout.addWidget(self.type_filter)
+
+        return bar
 
     def _build_library_area(self) -> QScrollArea:
         scroll = QScrollArea()
@@ -215,16 +295,6 @@ class MainWindow(QMainWindow):
         )
         layout.addWidget(self.speed_combo)
 
-        self.chk_fullscreen = QCheckBox("Pause on Fullscreen")
-        self.chk_fullscreen.setChecked(self.config.pause_on_fullscreen)
-        self.chk_fullscreen.toggled.connect(self.manager.set_pause_on_fullscreen)
-        layout.addWidget(self.chk_fullscreen)
-
-        self.chk_autostart = QCheckBox("Start on Login")
-        self.chk_autostart.setChecked(self.config.autostart)
-        self.chk_autostart.toggled.connect(self._toggle_autostart)
-        layout.addWidget(self.chk_autostart)
-
         self.btn_pause = QPushButton("Pause")
         self.btn_pause.clicked.connect(self.toggle_pause)
         layout.addWidget(self.btn_pause)
@@ -236,6 +306,18 @@ class MainWindow(QMainWindow):
 
         return footer
 
+    def _filtered_library(self) -> list[WallpaperItem]:
+        query = self.search_edit.text().strip().lower()
+        tfilter = str(self.type_filter.currentData())
+        out = []
+        for item in self.library:
+            if tfilter != "all" and item.wallpaper_type.value != tfilter:
+                continue
+            if query and query not in item.title.lower() and query not in item.description.lower():
+                continue
+            out.append(item)
+        return out
+
     def _refresh_cards(self) -> None:
         while self._cards_grid.count():
             child = self._cards_grid.takeAt(0)
@@ -243,14 +325,14 @@ class MainWindow(QMainWindow):
                 child.widget().deleteLater()
 
         cols = 3
-        for index, item in enumerate(self.library):
+        for index, item in enumerate(self._filtered_library()):
             card = self._create_card(item)
             self._cards_grid.addWidget(card, index // cols, index % cols)
 
     def _create_card(self, item: WallpaperItem) -> QFrame:
         card = QFrame()
         card.setObjectName("WallpaperCard")
-        card.setFixedSize(280, 165)
+        card.setFixedSize(305, 175)
 
         layout = QVBoxLayout(card)
         layout.setContentsMargins(14, 12, 14, 12)
@@ -265,16 +347,28 @@ class MainWindow(QMainWindow):
         top_row.addWidget(badge)
         layout.addLayout(top_row)
 
-        desc = QLabel(item.description or Path(item.path).name)
+        desc = QLabel(item.description or item.path)
         desc.setObjectName("MutedLabel")
         desc.setWordWrap(True)
         layout.addWidget(desc, stretch=1)
 
         btn_row = QHBoxLayout()
-        btn_apply = QPushButton("Set Wallpaper")
+        btn_apply = QPushButton("Set")
         btn_apply.setObjectName("PrimaryButton")
         btn_apply.clicked.connect(lambda _=False, it=item: self._apply_item(it))
         btn_row.addWidget(btn_apply)
+
+        has_props = bool(load_lively_properties(item))
+        if has_props:
+            btn_cust = QPushButton("Customize")
+            btn_cust.clicked.connect(lambda _=False, it=item: self._customize_item(it))
+            btn_row.addWidget(btn_cust)
+
+        if item.wallpaper_type != WallpaperType.URL:
+            btn_exp = QPushButton("Zip")
+            btn_exp.setToolTip("Export as Lively .zip package")
+            btn_exp.clicked.connect(lambda _=False, it=item: self._export_item(it))
+            btn_row.addWidget(btn_exp)
 
         if not item.builtin:
             btn_del = QPushButton("Remove")
@@ -289,6 +383,30 @@ class MainWindow(QMainWindow):
         monitor = str(self.monitor_combo.currentData())
         self.manager.apply_wallpaper(item, monitor_name=monitor)
 
+    def _customize_item(self, item: WallpaperItem) -> None:
+        dlg = CustomizeDialog(item=item, manager=self.manager, parent=self)
+        dlg.exec()
+
+    def _open_settings(self) -> None:
+        dlg = SettingsDialog(manager=self.manager, config=self.config, parent=self)
+        dlg.exec()
+
+    def _export_item(self, item: WallpaperItem) -> None:
+        default_name = f"{item.title.lower().replace(' ', '_')}.zip"
+        out_path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Export Wallpaper Package",
+            str(Path.home() / default_name),
+            "Lively Zip Package (*.zip)",
+        )
+        if not out_path:
+            return
+        res = export_wallpaper_archive(item, Path(out_path))
+        if res is not None:
+            self._on_status_changed(f"Exported: {res.name}")
+        else:
+            QMessageBox.warning(self, "Export Failed", "Could not export this wallpaper.")
+
     def _remove_item(self, item: WallpaperItem) -> None:
         self.manager.stop_wallpaper_id(item.id)
         self.config.custom_wallpapers = [
@@ -298,25 +416,38 @@ class MainWindow(QMainWindow):
         self.library = load_all_wallpapers(self.config)
         self._refresh_cards()
 
-    def _add_wallpaper_dialog(self) -> None:
-        file_path, _ = QFileDialog.getOpenFileName(
-            self,
-            "Select Live Wallpaper",
-            str(Path.home()),
-            "Wallpapers (*.mp4 *.webm *.mkv *.avi *.mov *.m4v *.gif *.webp *.html *.htm *.png *.jpg *.jpeg *.bmp);;All Files (*)",
-        )
-        if not file_path:
-            return
+    def _register_and_apply(self, item: WallpaperItem) -> None:
+        self.config.custom_wallpapers.append(item.to_dict())
+        save_config(self.config)
+        self.library = load_all_wallpapers(self.config)
+        self._refresh_cards()
+        self._apply_item(item)
 
-        path = Path(file_path)
+    def _import_local_path(self, path: Path) -> bool:
+        if path.suffix.lower() in {".zip", ".lively"}:
+            item = import_wallpaper_archive(path)
+            if item is None:
+                QMessageBox.warning(self, "Import Failed", f"No supported wallpaper found inside {path.name}.")
+                return False
+            self._register_and_apply(item)
+            return True
+
+        if path.is_dir():
+            item = parse_wallpaper_directory(path, builtin=False)
+            if item is None:
+                QMessageBox.warning(self, "Invalid Folder", "Folder must contain LivelyInfo.json or index.html.")
+                return False
+            self._register_and_apply(item)
+            return True
+
         wtype = WallpaperType.from_path(path)
         if wtype == WallpaperType.UNKNOWN:
             QMessageBox.warning(
                 self,
                 "Unsupported File",
-                f"Unsupported file type: {path.suffix}\nUse MP4, WebM, MKV, GIF, HTML, or PNG/JPG.",
+                f"Unsupported file: {path.suffix}\nUse MP4, WebM, MKV, GIF, HTML, PNG/JPG, or .zip/.lively.",
             )
-            return
+            return False
 
         item = WallpaperItem(
             id=f"custom:{uuid.uuid4().hex[:10]}",
@@ -327,23 +458,72 @@ class MainWindow(QMainWindow):
             description=str(path),
             builtin=False,
         )
-        self.config.custom_wallpapers.append(item.to_dict())
-        save_config(self.config)
-        self.library = load_all_wallpapers(self.config)
-        self._refresh_cards()
-        self._apply_item(item)
+        self._register_and_apply(item)
+        return True
 
-    def _toggle_autostart(self, enabled: bool) -> None:
-        ok = set_autostart(enabled)
-        if ok:
-            self.config.autostart = enabled
-            save_config(self.config)
-            self._on_status_changed("Autostart enabled." if enabled else "Autostart disabled.")
-        else:
-            self.chk_autostart.blockSignals(True)
-            self.chk_autostart.setChecked(self.config.autostart)
-            self.chk_autostart.blockSignals(False)
-            QMessageBox.warning(self, "Autostart", "Could not update OS login startup setting.")
+    def _add_wallpaper_dialog(self) -> None:
+        file_path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Select Live Wallpaper or Lively .zip Package",
+            str(Path.home()),
+            "Wallpapers (*.mp4 *.webm *.mkv *.avi *.mov *.m4v *.wmv *.gif *.webp *.html *.htm *.png *.jpg *.jpeg *.bmp *.zip *.lively);;All Files (*)",
+        )
+        if file_path:
+            self._import_local_path(Path(file_path))
+
+    def _add_url_dialog(self) -> None:
+        raw_url, ok = QInputDialog.getText(
+            self,
+            "Add Web / YouTube / Shadertoy URL",
+            "Enter website, YouTube, or Shadertoy URL:",
+            QLineEdit.EchoMode.Normal,
+            "https://",
+        )
+        if not ok or not raw_url.strip():
+            return
+        url = normalize_wallpaper_url(raw_url)
+        title, ok_title = QInputDialog.getText(
+            self,
+            "Wallpaper Title",
+            "Display name for this URL wallpaper:",
+            QLineEdit.EchoMode.Normal,
+            raw_url.strip()[:40],
+        )
+        if not ok_title:
+            return
+        item = WallpaperItem(
+            id=f"url:{uuid.uuid4().hex[:10]}",
+            title=(title.strip() or "Web Wallpaper"),
+            path=url,
+            wallpaper_type=WallpaperType.URL,
+            author="Web",
+            description=url,
+            builtin=False,
+        )
+        self._register_and_apply(item)
+
+    def dragEnterEvent(self, event: QDragEnterEvent) -> None:  # noqa: N802
+        mime = event.mimeData()
+        if mime.hasUrls():
+            event.acceptProposedAction()
+
+    def dropEvent(self, event: QDropEvent) -> None:  # noqa: N802
+        for url in event.mimeData().urls():
+            if url.isLocalFile():
+                self._import_local_path(Path(url.toLocalFile()))
+            else:
+                raw = url.toString()
+                norm = normalize_wallpaper_url(raw)
+                item = WallpaperItem(
+                    id=f"url:{uuid.uuid4().hex[:10]}",
+                    title=url.host() or "Web Wallpaper",
+                    path=norm,
+                    wallpaper_type=WallpaperType.URL,
+                    author="Web",
+                    description=norm,
+                    builtin=False,
+                )
+                self._register_and_apply(item)
 
     def toggle_pause(self) -> None:
         self.manager.set_manual_pause(not self.manager.is_paused())

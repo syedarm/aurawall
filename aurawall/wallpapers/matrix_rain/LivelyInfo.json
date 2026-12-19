@@ -1,0 +1,9 @@
+{
+  "AppVersion": "1.0.0",
+  "Title": "Matrix Rain",
+  "Desc": "Customizable digital rain cascade with color, speed, charset, and glow controls.",
+  "Author": "AuraWall",
+  "FileName": "index.html",
+  "Type": 1,
+  "Arguments": "--audio"
+}

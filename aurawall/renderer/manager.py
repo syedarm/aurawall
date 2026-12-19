@@ -1,18 +1,35 @@
-"""Multi-monitor wallpaper manager."""
+"""Multi-monitor wallpaper manager with Lively layouts, rules, properties, and telemetry."""
 
 from __future__ import annotations
 
-from PySide6.QtCore import QObject, QTimer, Signal
+from typing import Any
+
+from PySide6.QtCore import QObject, QRect, QTimer, Signal
 from PySide6.QtGui import QGuiApplication, QScreen
 
 from aurawall.backends.base import DesktopEmbedder
-from aurawall.config import save_config
-from aurawall.models import AppConfig, WallpaperItem
+from aurawall.config import (
+    load_lively_properties,
+    load_saved_property_values,
+    save_config,
+    save_property_values,
+)
+from aurawall.models import (
+    AppConfig,
+    MonitorLayout,
+    ScalingMode,
+    VisualFilterSettings,
+    WallpaperItem,
+)
 from aurawall.renderer.wallpaper_window import WallpaperWindow
+from aurawall.telemetry import AudioSpectrumProvider, SystemMetricsProvider, is_on_battery
+
+
+SPAN_KEY = "__SPAN__"
 
 
 class WallpaperManager(QObject):
-    """Coordinates wallpaper windows across monitors and handles fullscreen auto-pause."""
+    """Coordinates wallpaper windows across monitors, performance rules, and Lively hooks."""
 
     status_changed = Signal(str)
     pause_changed = Signal(bool)
@@ -23,16 +40,31 @@ class WallpaperManager(QObject):
         self.config = config
         self._windows: dict[str, WallpaperWindow] = {}
         self._manual_pause = False
-        self._auto_paused = False
+        self._auto_pause_reason = ""
 
-        self._fullscreen_timer = QTimer(self)
-        self._fullscreen_timer.setInterval(1000)
-        self._fullscreen_timer.timeout.connect(self._check_fullscreen)
-        self._fullscreen_timer.start()
+        self._metrics = SystemMetricsProvider()
+        self._audio = AudioSpectrumProvider()
+
+        self._rules_timer = QTimer(self)
+        self._rules_timer.setInterval(1000)
+        self._rules_timer.timeout.connect(self._evaluate_rules_and_stats)
+        self._rules_timer.start()
+
+        self._audio_timer = QTimer(self)
+        self._audio_timer.setInterval(65)
+        self._audio_timer.timeout.connect(self._push_audio_spectrum)
+        self._audio_timer.start()
 
     @staticmethod
     def list_screens() -> list[QScreen]:
         return list(QGuiApplication.screens())
+
+    @staticmethod
+    def virtual_span_geometry(screens: list[QScreen]) -> QRect:
+        rect = QRect()
+        for screen in screens:
+            rect = rect.united(screen.geometry())
+        return rect
 
     def apply_wallpaper(
         self,
@@ -45,7 +77,41 @@ class WallpaperManager(QObject):
             self.status_changed.emit("No displays detected.")
             return
 
-        if monitor_name == "ALL":
+        layout = MonitorLayout(self.config.monitor_layout)
+        scaling = ScalingMode(self.config.scaling_mode)
+        filters = self.config.get_filters()
+        initial_props = load_saved_property_values(item)
+
+        if layout == MonitorLayout.SPAN or monitor_name == SPAN_KEY:
+            self.stop_all(save=False)
+            span_rect = self.virtual_span_geometry(screens)
+            win = WallpaperWindow(
+                item=item,
+                volume=self.config.volume,
+                speed=self.config.playback_speed,
+                scaling=scaling,
+                filters=filters,
+                initial_properties=initial_props,
+                mouse_interaction=self.config.mouse_interaction,
+            )
+            self.embedder.attach(
+                win,
+                span_rect,
+                screen_name=SPAN_KEY,
+                mouse_interaction=self.config.mouse_interaction,
+            )
+            win.set_paused(self._is_effectively_paused())
+            self._windows[SPAN_KEY] = win
+            self.config.active_wallpapers[SPAN_KEY] = item.id
+            save_config(self.config)
+            self.status_changed.emit(f"Active (Span): {item.title}")
+            return
+
+        # If switching out of SPAN into per-display/duplicate, clear SPAN window
+        if SPAN_KEY in self._windows or SPAN_KEY in self.config.active_wallpapers:
+            self.stop_monitor(SPAN_KEY)
+
+        if layout == MonitorLayout.DUPLICATE or monitor_name == "ALL":
             targets = screens
         else:
             targets = [s for s in screens if s.name() == monitor_name]
@@ -63,14 +129,23 @@ class WallpaperManager(QObject):
                 item=item,
                 volume=self.config.volume,
                 speed=self.config.playback_speed,
+                scaling=scaling,
+                filters=filters,
+                initial_properties=initial_props,
+                mouse_interaction=self.config.mouse_interaction,
             )
-            self.embedder.attach(win, screen.geometry(), screen_name=sname)
-            win.set_paused(self._manual_pause or self._auto_paused)
+            self.embedder.attach(
+                win,
+                screen.geometry(),
+                screen_name=sname,
+                mouse_interaction=self.config.mouse_interaction,
+            )
+            win.set_paused(self._is_effectively_paused())
             self._windows[sname] = win
             self.config.active_wallpapers[sname] = item.id
 
         save_config(self.config)
-        self.status_changed.emit(f"Active: {item.title} ({monitor_name})")
+        self.status_changed.emit(f"Active: {item.title} ({layout.value})")
 
     def stop_monitor(self, monitor_name: str) -> None:
         win = self._windows.pop(monitor_name, None)
@@ -88,11 +163,18 @@ class WallpaperManager(QObject):
             save_config(self.config)
             self.status_changed.emit("Stopped removed wallpaper.")
 
-    def stop_all(self) -> None:
+    def stop_all(self, save: bool = True) -> None:
         for sname in list(self._windows.keys()):
             self.stop_monitor(sname)
-        save_config(self.config)
-        self.status_changed.emit("All wallpapers stopped.")
+        if save:
+            save_config(self.config)
+            self.status_changed.emit("All wallpapers stopped.")
+
+    def active_wallpaper_items(self) -> list[WallpaperItem]:
+        seen: dict[str, WallpaperItem] = {}
+        for win in self._windows.values():
+            seen[win.item.id] = win.item
+        return list(seen.values())
 
     def set_manual_pause(self, paused: bool) -> None:
         self._manual_pause = paused
@@ -102,6 +184,9 @@ class WallpaperManager(QObject):
 
     def is_paused(self) -> bool:
         return self._manual_pause
+
+    def _is_effectively_paused(self) -> bool:
+        return self._manual_pause or bool(self._auto_pause_reason)
 
     def set_volume(self, volume: int) -> None:
         self.config.volume = max(0, min(100, volume))
@@ -115,12 +200,58 @@ class WallpaperManager(QObject):
             win.set_speed(self.config.playback_speed)
         save_config(self.config)
 
-    def set_pause_on_fullscreen(self, enabled: bool) -> None:
-        self.config.pause_on_fullscreen = enabled
-        if not enabled:
-            self._auto_paused = False
-            self._sync_pause_state()
+    def set_scaling_mode(self, mode: ScalingMode) -> None:
+        self.config.scaling_mode = mode.value
+        for win in self._windows.values():
+            win.set_scaling(mode)
         save_config(self.config)
+
+    def set_monitor_layout(self, layout: MonitorLayout) -> None:
+        self.config.monitor_layout = layout.value
+        save_config(self.config)
+        # Re-apply first active wallpaper if switching into SPAN or DUPLICATE
+        active = self.active_wallpaper_items()
+        if active and layout in (MonitorLayout.SPAN, MonitorLayout.DUPLICATE):
+            self.apply_wallpaper(active[0], monitor_name="ALL")
+
+    def set_visual_filters(self, filters: VisualFilterSettings) -> None:
+        self.config.visual_filters = filters.to_dict()
+        for win in self._windows.values():
+            win.set_visual_filters(filters)
+        save_config(self.config)
+
+    def set_mouse_interaction(self, enabled: bool) -> None:
+        self.config.mouse_interaction = enabled
+        for win in self._windows.values():
+            win.set_mouse_interaction(enabled)
+        save_config(self.config)
+
+    def update_property(self, item: WallpaperItem, name: str, value: Any) -> None:
+        values = load_saved_property_values(item)
+        values[name] = value
+        save_property_values(item, values)
+        for win in self._windows.values():
+            if win.item.id == item.id:
+                win.send_property(name, value)
+
+    def reset_properties(self, item: WallpaperItem) -> dict[str, Any]:
+        schema = load_lively_properties(item)
+        defaults = {
+            k: v.get("value")
+            for k, v in schema.items()
+            if isinstance(v, dict) and "value" in v
+        }
+        save_property_values(item, defaults)
+        for name, val in defaults.items():
+            for win in self._windows.values():
+                if win.item.id == item.id:
+                    win.send_property(name, val)
+        return defaults
+
+    def set_rule(self, attr: str, enabled: bool) -> None:
+        setattr(self.config, attr, enabled)
+        save_config(self.config)
+        self._evaluate_rules_and_stats()
 
     def restore_saved_wallpapers(self, library: list[WallpaperItem]) -> None:
         by_id = {item.id: item for item in library}
@@ -132,15 +263,53 @@ class WallpaperManager(QObject):
                 self.config.active_wallpapers.pop(monitor_name, None)
                 save_config(self.config)
 
+    def shutdown(self) -> None:
+        self._rules_timer.stop()
+        self._audio_timer.stop()
+        self._audio.stop()
+        self.stop_all(save=True)
+
     def _sync_pause_state(self) -> None:
-        effective = self._manual_pause or self._auto_paused
+        effective = self._is_effectively_paused()
         for win in self._windows.values():
             win.set_paused(effective)
 
-    def _check_fullscreen(self) -> None:
-        if not self.config.pause_on_fullscreen or not self._windows:
+    def _evaluate_rules_and_stats(self) -> None:
+        if not self._windows:
             return
-        fs = self.embedder.is_fullscreen_app_active()
-        if fs != self._auto_paused:
-            self._auto_paused = fs
+
+        reason = ""
+        if self.config.pause_on_remote and self.embedder.is_remote_session():
+            reason = "Remote Desktop"
+        elif self.config.pause_on_battery and is_on_battery():
+            reason = "Battery Power"
+        elif self.config.pause_on_fullscreen and self.embedder.is_fullscreen_app_active():
+            reason = "Fullscreen App"
+        elif self.config.pause_on_maximized and self.embedder.is_maximized_app_active():
+            reason = "Maximized Window"
+
+        if reason != self._auto_pause_reason:
+            self._auto_pause_reason = reason
             self._sync_pause_state()
+            if reason:
+                self.status_changed.emit(f"Auto-paused ({reason})")
+            elif not self._manual_pause:
+                self.status_changed.emit("Resumed")
+
+        if self.config.enable_system_stats and not self._is_effectively_paused():
+            has_web = any(win.is_web_wallpaper() for win in self._windows.values())
+            if has_web:
+                snap = self._metrics.snapshot()
+                for win in self._windows.values():
+                    if win.is_web_wallpaper():
+                        win.send_system_info(snap)
+
+    def _push_audio_spectrum(self) -> None:
+        if not self.config.enable_audio_reactive or self._is_effectively_paused():
+            return
+        web_wins = [win for win in self._windows.values() if win.is_web_wallpaper()]
+        if not web_wins:
+            return
+        bins = self._audio.read_spectrum()
+        for win in web_wins:
+            win.send_audio_spectrum(bins)

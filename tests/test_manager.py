@@ -17,7 +17,13 @@ class FakeEmbedder(DesktopEmbedder):
         self.detached: int = 0
         self.fullscreen: bool = False
 
-    def attach(self, window, screen_geometry: QRect, screen_name: str | None = None) -> None:
+    def attach(
+        self,
+        window,
+        screen_geometry: QRect,
+        screen_name: str | None = None,
+        mouse_interaction: bool = False,
+    ) -> None:
         self.attached.append((screen_name, screen_geometry))
 
     def detach(self, window) -> None:

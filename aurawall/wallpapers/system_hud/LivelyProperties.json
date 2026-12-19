@@ -1,0 +1,30 @@
+{
+  "accentColor": {
+    "type": "color",
+    "text": "Accent Color",
+    "value": "#00F5D4"
+  },
+  "secondaryColor": {
+    "type": "color",
+    "text": "Secondary Color",
+    "value": "#7B61FF"
+  },
+  "titleText": {
+    "type": "textbox",
+    "text": "HUD Label",
+    "value": "AURAWALL // SYSTEM TELEMETRY"
+  },
+  "showClock": {
+    "type": "checkbox",
+    "text": "Show Digital Clock",
+    "value": true
+  },
+  "barCount": {
+    "type": "slider",
+    "text": "Spectrum Bars",
+    "min": 24,
+    "max": 96,
+    "step": 4,
+    "value": 64
+  }
+}
