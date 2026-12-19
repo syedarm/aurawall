@@ -23,6 +23,30 @@ from aurawall.models import (
 
 logger = logging.getLogger(__name__)
 
+
+def detect_video_codec_hint(path: Path) -> str:
+    """Sniff container headers (head + tail moov atom) for AV1 / HEVC / VP9 / H.264 hints."""
+    try:
+        size = path.stat().st_size
+        with path.open("rb") as fh:
+            head = fh.read(262_144)
+            tail = b""
+            if size > 262_144:
+                fh.seek(max(0, size - 131_072))
+                tail = fh.read(131_072)
+        blob = head + tail
+        if b"av01" in blob or b"A_AV1" in blob:
+            return "av1"
+        if b"hev1" in blob or b"hvc1" in blob or b"HEVC" in blob:
+            return "hevc"
+        if b"vp09" in blob or b"V_VP9" in blob:
+            return "vp9"
+        if b"avc1" in blob or b"avc3" in blob or b"V_MPEG4/ISO/AVC" in blob:
+            return "h264"
+    except OSError:
+        pass
+    return ""
+
 try:
     from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineSettings
     from PySide6.QtWebEngineWidgets import QWebEngineView
@@ -115,6 +139,8 @@ class WallpaperWindow(QWidget):
         self._mouse_interaction = mouse_interaction
         self._paused = False
         self._web_loaded = False
+        self._web_video_mode = False
+        self._tried_web_video_fallback = False
 
         self._player: QMediaPlayer | None = None
         self._audio: QAudioOutput | None = None
@@ -149,27 +175,124 @@ class WallpaperWindow(QWidget):
             return Qt.AspectRatioMode.IgnoreAspectRatio
         return Qt.AspectRatioMode.KeepAspectRatioByExpanding
 
+    @staticmethod
+    def _css_object_fit(scaling: ScalingMode) -> str:
+        if scaling == ScalingMode.FIT:
+            return "contain"
+        if scaling == ScalingMode.STRETCH:
+            return "fill"
+        return "cover"
+
+    def _create_configured_webview(self, is_local: bool):
+        view = QWebEngineView(self)
+        view.setAttribute(
+            Qt.WidgetAttribute.WA_TransparentForMouseEvents,
+            not self._mouse_interaction,
+        )
+        settings = view.settings()
+        settings.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessFileUrls, is_local)
+        settings.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, False)
+        settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanOpenWindows, False)
+        settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanAccessClipboard, False)
+        settings.setAttribute(QWebEngineSettings.WebAttribute.PluginsEnabled, False)
+        settings.setAttribute(QWebEngineSettings.WebAttribute.WebGLEnabled, True)
+        settings.setAttribute(QWebEngineSettings.WebAttribute.Accelerated2dCanvasEnabled, True)
+        settings.setAttribute(QWebEngineSettings.WebAttribute.PlaybackRequiresUserGesture, False)
+        settings.setAttribute(QWebEngineSettings.WebAttribute.ShowScrollBars, False)
+        view.setContextMenuPolicy(Qt.ContextMenuPolicy.NoContextMenu)
+        view.page().setAudioMuted(self._volume == 0)
+        return view
+
+    def _start_qt_video_player(self, path: Path) -> None:
+        self._video_widget = QVideoWidget(self)
+        self._video_widget.setAspectRatioMode(self._qt_aspect_mode(self._scaling))
+        self._layout.addWidget(self._video_widget)
+
+        self._audio = QAudioOutput(self)
+        self._audio.setVolume(max(0.0, min(1.0, self._volume / 100.0)))
+
+        self._player = QMediaPlayer(self)
+        self._player.setAudioOutput(self._audio)
+        self._player.setVideoOutput(self._video_widget)
+        self._player.setLoops(QMediaPlayer.Loops.Infinite)
+        self._player.setPlaybackRate(self._speed)
+        self._player.errorOccurred.connect(self._on_media_error)
+        self._player.mediaStatusChanged.connect(self._on_media_status_changed)
+        self._player.setSource(QUrl.fromLocalFile(str(path)))
+        if not self._paused:
+            self._player.play()
+
+    def _start_web_video_player(self, path: Path) -> None:
+        """Render AV1 / WebM / MP4 video via Chromium's built-in libdav1d/VP9 HTML5 <video> stage."""
+        if not HAS_WEBENGINE:
+            self._show_error_label(
+                f"Cannot decode video codec in {path.name}: QtWebEngine (AV1/VP9 fallback) is not installed."
+            )
+            return
+
+        self._web_video_mode = True
+        self._web_loaded = False
+        self._webview = self._create_configured_webview(is_local=True)
+        self._webview.titleChanged.connect(self._on_web_video_title_changed)
+        self._webview.loadFinished.connect(self._on_web_load_finished)
+        self._layout.addWidget(self._webview)
+
+        video_url = json.dumps(QUrl.fromLocalFile(str(path.resolve())).toString())
+        obj_fit = self._css_object_fit(self._scaling)
+        vol = max(0.0, min(1.0, self._volume / 100.0))
+        muted_js = "true" if (self._paused or self._volume == 0) else "false"
+        rate = max(0.25, min(3.0, self._speed))
+        html = f"""<!DOCTYPE html>
+<html><head><meta charset="utf-8"><style>
+html, body {{ margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #000; }}
+video {{ width: 100vw; height: 100vh; object-fit: {obj_fit}; display: block; }}
+</style></head><body>
+<video id="nova-video" autoplay loop playsinline></video>
+<script>
+const v = document.getElementById('nova-video');
+v.src = {video_url};
+v.volume = {vol:.3f};
+v.muted = {muted_js};
+v.playbackRate = {rate:.3f};
+v.addEventListener('error', () => {{
+  const code = v.error ? v.error.code : 0;
+  document.title = '__NOVA_VIDEO_ERR__:' + code;
+}});
+if (!{("true" if self._paused else "false")}) {{
+  v.play().catch(() => {{}});
+}} else {{
+  v.pause();
+}}
+</script></body></html>"""
+        base_url = QUrl.fromLocalFile(str(path.parent.resolve()) + "/")
+        self._webview.setHtml(html, base_url)
+
+    def _on_web_video_title_changed(self, title: str) -> None:
+        if not title.startswith("__NOVA_VIDEO_ERR__:"):
+            return
+        codec = detect_video_codec_hint(Path(self.item.path)) or "unknown"
+        if self._webview is not None:
+            self._webview.hide()
+        hint = (
+            "H.265/HEVC is patent-restricted in bundled codecs (re-encode to H.264/AV1 or install system GStreamer plugins)."
+            if codec == "hevc"
+            else f"Codec '{codec}' could not be decoded on this system."
+        )
+        self._show_error_label(f"Video playback error for {Path(self.item.path).name}:\n{hint}")
+
     def _init_renderer(self) -> None:
         wtype = self.item.wallpaper_type
         path = Path(self.item.path)
 
         if wtype == WallpaperType.VIDEO:
-            self._video_widget = QVideoWidget(self)
-            self._video_widget.setAspectRatioMode(self._qt_aspect_mode(self._scaling))
-            self._layout.addWidget(self._video_widget)
-
-            self._audio = QAudioOutput(self)
-            self._audio.setVolume(max(0.0, min(1.0, self._volume / 100.0)))
-
-            self._player = QMediaPlayer(self)
-            self._player.setAudioOutput(self._audio)
-            self._player.setVideoOutput(self._video_widget)
-            self._player.setLoops(QMediaPlayer.Loops.Infinite)
-            self._player.setPlaybackRate(self._speed)
-            self._player.errorOccurred.connect(self._on_media_error)
-            self._player.mediaStatusChanged.connect(self._on_media_status_changed)
-            self._player.setSource(QUrl.fromLocalFile(str(path)))
-            self._player.play()
+            codec_hint = detect_video_codec_hint(path)
+            # Route AV1 MP4/WebM directly to WebEngine (libdav1d) since QtMultimedia omits AV1 by default
+            if codec_hint == "av1" and HAS_WEBENGINE and path.suffix.lower() in {".mp4", ".m4v", ".webm"}:
+                logger.info("Routing AV1 video %s via Chromium WebEngine video decoder.", path.name)
+                self._tried_web_video_fallback = True
+                self._start_web_video_player(path)
+            else:
+                self._start_qt_video_player(path)
 
         elif wtype == WallpaperType.GIF:
             self._cover_widget = _CoverMediaWidget(scaling=self._scaling, parent=self)
@@ -192,24 +315,8 @@ class WallpaperWindow(QWidget):
 
         elif wtype in (WallpaperType.WEB, WallpaperType.URL):
             if HAS_WEBENGINE:
-                self._webview = QWebEngineView(self)
-                self._webview.setAttribute(
-                    Qt.WidgetAttribute.WA_TransparentForMouseEvents,
-                    not self._mouse_interaction,
-                )
-                settings = self._webview.settings()
                 is_local = wtype == WallpaperType.WEB
-                settings.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessFileUrls, is_local)
-                settings.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, False)
-                settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanOpenWindows, False)
-                settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanAccessClipboard, False)
-                settings.setAttribute(QWebEngineSettings.WebAttribute.PluginsEnabled, False)
-                settings.setAttribute(QWebEngineSettings.WebAttribute.WebGLEnabled, True)
-                settings.setAttribute(QWebEngineSettings.WebAttribute.Accelerated2dCanvasEnabled, True)
-                settings.setAttribute(QWebEngineSettings.WebAttribute.PlaybackRequiresUserGesture, False)
-                settings.setAttribute(QWebEngineSettings.WebAttribute.ShowScrollBars, False)
-                self._webview.setContextMenuPolicy(Qt.ContextMenuPolicy.NoContextMenu)
-                self._webview.page().setAudioMuted(self._volume == 0)
+                self._webview = self._create_configured_webview(is_local=is_local)
                 self._webview.loadFinished.connect(self._on_web_load_finished)
                 self._layout.addWidget(self._webview)
 
@@ -231,8 +338,9 @@ class WallpaperWindow(QWidget):
         if not ok or self._webview is None:
             return
         self._apply_web_filters()
-        for name, val in self._initial_properties.items():
-            self.send_property(name, val)
+        if not self._web_video_mode:
+            for name, val in self._initial_properties.items():
+                self.send_property(name, val)
 
     def _apply_web_filters(self) -> None:
         if self._webview is None or not self._web_loaded:
@@ -242,10 +350,28 @@ class WallpaperWindow(QWidget):
         self._webview.page().runJavaScript(js)
 
     def _on_media_error(self, _error, error_string: str) -> None:
-        logger.error("Media playback error for %s: %s", self.item.path, error_string)
+        logger.warning("QMediaPlayer error for %s: %s", self.item.path, error_string)
+        path = Path(self.item.path)
+        if (
+            HAS_WEBENGINE
+            and not self._tried_web_video_fallback
+            and path.suffix.lower() in {".mp4", ".m4v", ".webm", ".mkv", ".mov", ".ogv"}
+        ):
+            self._tried_web_video_fallback = True
+            if self._player is not None:
+                self._player.stop()
+                self._player.setSource(QUrl())
+            if self._video_widget is not None:
+                self._video_widget.hide()
+            logger.info("Falling back to WebEngine HTML5 <video> decoder for %s.", path.name)
+            self._start_web_video_player(path)
+            return
+
         if self._video_widget is not None:
             self._video_widget.hide()
-        self._show_error_label(f"Video playback error:\n{error_string}")
+        codec_hint = detect_video_codec_hint(path)
+        extra = f"\nDetected codec hint: {codec_hint.upper()}." if codec_hint else ""
+        self._show_error_label(f"Video playback error:\n{error_string}{extra}")
 
     def _on_media_status_changed(self, status) -> None:
         if self._paused and self._player is not None:
@@ -261,6 +387,12 @@ class WallpaperWindow(QWidget):
             self._audio.setVolume(self._volume / 100.0)
         if self._webview is not None:
             self._webview.page().setAudioMuted(self._paused or self._volume == 0)
+            if self._web_video_mode and self._web_loaded:
+                vol = self._volume / 100.0
+                muted_js = "true" if (self._paused or self._volume == 0) else "false"
+                self._webview.page().runJavaScript(
+                    f"(() => {{ const v = document.getElementById('nova-video'); if (v) {{ v.volume = {vol:.3f}; v.muted = {muted_js}; }} }})()"
+                )
 
     def set_speed(self, speed: float) -> None:
         self._speed = max(0.25, min(3.0, speed))
@@ -268,6 +400,10 @@ class WallpaperWindow(QWidget):
             self._player.setPlaybackRate(self._speed)
         if self._movie is not None:
             self._movie.setSpeed(int(self._speed * 100))
+        if self._web_video_mode and self._webview is not None and self._web_loaded:
+            self._webview.page().runJavaScript(
+                f"(() => {{ const v = document.getElementById('nova-video'); if (v) v.playbackRate = {self._speed:.3f}; }})()"
+            )
 
     def set_scaling(self, scaling: ScalingMode) -> None:
         self._scaling = scaling
@@ -275,6 +411,11 @@ class WallpaperWindow(QWidget):
             self._video_widget.setAspectRatioMode(self._qt_aspect_mode(scaling))
         if self._cover_widget is not None:
             self._cover_widget.set_scaling(scaling)
+        if self._web_video_mode and self._webview is not None and self._web_loaded:
+            fit = json.dumps(self._css_object_fit(scaling))
+            self._webview.page().runJavaScript(
+                f"(() => {{ const v = document.getElementById('nova-video'); if (v) v.style.objectFit = {fit}; }})()"
+            )
 
     def set_visual_filters(self, filters: VisualFilterSettings) -> None:
         self._filters = filters
@@ -301,7 +442,7 @@ class WallpaperWindow(QWidget):
 
     def send_property(self, name: str, value: Any) -> None:
         self._initial_properties[name] = value
-        if self._webview is None or not self._web_loaded:
+        if self._webview is None or not self._web_loaded or self._web_video_mode:
             return
         name_js = json.dumps(name)
         val_js = json.dumps(value)
@@ -309,21 +450,28 @@ class WallpaperWindow(QWidget):
         self._webview.page().runJavaScript(js)
 
     def send_audio_spectrum(self, bins: list[float]) -> None:
-        if self._webview is None or not self._web_loaded or self._paused:
+        if self._webview is None or not self._web_loaded or self._paused or self._web_video_mode:
             return
         bins_js = json.dumps(bins)
         js = f"if (typeof livelyAudioListener === 'function') {{ livelyAudioListener({bins_js}); }}"
         self._webview.page().runJavaScript(js)
 
     def send_system_info(self, info_payload: dict[str, Any]) -> None:
-        if self._webview is None or not self._web_loaded or self._paused:
+        if self._webview is None or not self._web_loaded or self._paused or self._web_video_mode:
             return
         payload_str = json.dumps(json.dumps(info_payload))
         js = f"if (typeof livelySystemInformation === 'function') {{ livelySystemInformation({payload_str}); }}"
         self._webview.page().runJavaScript(js)
 
+    def send_nova_telemetry(self, telemetry_payload: dict[str, Any]) -> None:
+        if self._webview is None or not self._web_loaded or self._paused or self._web_video_mode:
+            return
+        payload_js = json.dumps(telemetry_payload)
+        js = f"if (typeof novaTelemetryUpdate === 'function') {{ novaTelemetryUpdate({payload_js}); }}"
+        self._webview.page().runJavaScript(js)
+
     def is_web_wallpaper(self) -> bool:
-        return self._webview is not None
+        return self._webview is not None and not self._web_video_mode
 
     def set_paused(self, paused: bool) -> None:
         if self._paused == paused:
@@ -339,8 +487,14 @@ class WallpaperWindow(QWidget):
         if self._webview is not None:
             page = self._webview.page()
             page.setAudioMuted(paused or self._volume == 0)
-            js = "window.__aurawallPaused = true;" if paused else "window.__aurawallPaused = false;"
-            page.runJavaScript(js)
+            if self._web_video_mode and self._web_loaded:
+                action = "pause()" if paused else "play().catch(() => {})"
+                page.runJavaScript(
+                    f"(() => {{ const v = document.getElementById('nova-video'); if (v) v.{action}; }})()"
+                )
+            else:
+                js = "window.__aurawallPaused = true;" if paused else "window.__aurawallPaused = false;"
+                page.runJavaScript(js)
             if QWebEnginePage is not None and hasattr(QWebEnginePage, "LifecycleState") and hasattr(page, "setLifecycleState"):
                 state = (
                     QWebEnginePage.LifecycleState.Frozen

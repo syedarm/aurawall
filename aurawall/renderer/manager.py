@@ -22,7 +22,8 @@ from aurawall.models import (
     WallpaperItem,
 )
 from aurawall.renderer.wallpaper_window import WallpaperWindow
-from aurawall.telemetry import AudioSpectrumProvider, SystemMetricsProvider, is_on_battery
+from aurawall.telemetry import AudioSpectrumProvider, is_on_battery
+from aurawall.telemetry_engine import TelemetryEngine
 
 
 SPAN_KEY = "__SPAN__"
@@ -33,6 +34,7 @@ class WallpaperManager(QObject):
 
     status_changed = Signal(str)
     pause_changed = Signal(bool)
+    telemetry_snapshot = Signal(dict)
 
     def __init__(self, embedder: DesktopEmbedder, config: AppConfig) -> None:
         super().__init__()
@@ -42,7 +44,8 @@ class WallpaperManager(QObject):
         self._manual_pause = False
         self._auto_pause_reason = ""
 
-        self._metrics = SystemMetricsProvider()
+        self._telemetry = TelemetryEngine(parent=self)
+        self._telemetry.snapshot_ready.connect(self._on_telemetry_snapshot)
         self._audio = AudioSpectrumProvider()
 
         self._rules_timer = QTimer(self)
@@ -104,6 +107,7 @@ class WallpaperManager(QObject):
             self._windows[SPAN_KEY] = win
             self.config.active_wallpapers[SPAN_KEY] = item.id
             save_config(self.config)
+            self._kick_telemetry_if_needed()
             self.status_changed.emit(f"Active (Span): {item.title}")
             return
 
@@ -145,7 +149,16 @@ class WallpaperManager(QObject):
             self.config.active_wallpapers[sname] = item.id
 
         save_config(self.config)
+        self._kick_telemetry_if_needed()
         self.status_changed.emit(f"Active: {item.title} ({layout.value})")
+
+    def _kick_telemetry_if_needed(self) -> None:
+        if self.config.enable_system_stats and not self._is_effectively_paused():
+            if any(win.is_web_wallpaper() for win in self._windows.values()):
+                latest = self._telemetry.latest()
+                if latest is not None:
+                    self._on_telemetry_snapshot(latest)
+                self._telemetry.request_async()
 
     def stop_monitor(self, monitor_name: str) -> None:
         win = self._windows.pop(monitor_name, None)
@@ -302,10 +315,23 @@ class WallpaperManager(QObject):
         if self.config.enable_system_stats and not self._is_effectively_paused():
             has_web = any(win.is_web_wallpaper() for win in self._windows.values())
             if has_web:
-                snap = self._metrics.snapshot()
-                for win in self._windows.values():
-                    if win.is_web_wallpaper():
-                        win.send_system_info(snap)
+                self._telemetry.request_async()
+
+    def _on_telemetry_snapshot(self, snap: dict[str, Any]) -> None:
+        enriched = dict(snap)
+        enriched["meta"] = {
+            "render_mode": self.config.render_mode,
+            "mouse_interaction": self.config.mouse_interaction,
+            "on_battery": bool(snap.get("system", {}).get("on_battery", {}).get("value")),
+        }
+        self.telemetry_snapshot.emit(enriched)
+        if not self.config.enable_system_stats or self._is_effectively_paused():
+            return
+        lively_payload = TelemetryEngine.to_lively_snapshot(enriched)
+        for win in self._windows.values():
+            if win.is_web_wallpaper():
+                win.send_nova_telemetry(enriched)
+                win.send_system_info(lively_payload)
 
     def _push_audio_spectrum(self) -> None:
         if not self.config.enable_audio_reactive or self._is_effectively_paused():

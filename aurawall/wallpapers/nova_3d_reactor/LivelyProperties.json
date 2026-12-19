@@ -1,0 +1,199 @@
+{
+  "hdrScene": {
+    "type": "label",
+    "value": "3D Scene & Visual Studio",
+    "text": "3D Scene & Visual Studio"
+  },
+  "environment": {
+    "type": "dropdown",
+    "text": "3D Environment",
+    "help": "Switch live between all 8 Three.js 3D hardware telemetry worlds without restarting.",
+    "value": 0,
+    "items": [
+      "01. Reactor Core",
+      "02. Cyberpunk City",
+      "03. Space Command",
+      "04. Digital Matrix",
+      "05. Mechanical Universe",
+      "06. Network Universe",
+      "07. Glass Hardware",
+      "08. Dark Matter"
+    ]
+  },
+  "perfProfile": {
+    "type": "dropdown",
+    "text": "Performance Profile",
+    "help": "Controls FPS cap, resolution scale, and particle budget. Balanced is tuned for GT 730 / laptops.",
+    "value": 2,
+    "items": [
+      "ULTRA (60 FPS · High Detail)",
+      "HIGH (45 FPS · Rich FX)",
+      "BALANCED (30 FPS · GT-730 Safe)",
+      "LOW (24 FPS · Lightweight)",
+      "ECO (15 FPS · Minimal Power)"
+    ]
+  },
+  "cameraMode": {
+    "type": "dropdown",
+    "text": "Camera Mode",
+    "value": 0,
+    "items": [
+      "Floating Drift",
+      "Auto Orbit",
+      "Fixed Command",
+      "First-Person Fly"
+    ]
+  },
+  "colorPalette": {
+    "type": "dropdown",
+    "text": "Color Preset",
+    "value": 0,
+    "items": [
+      "Reactor Cyan",
+      "Cyber Neon",
+      "Matrix Bio Green",
+      "Quantum Violet",
+      "Thermal Amber",
+      "Crimson Surge"
+    ]
+  },
+  "lightingMode": {
+    "type": "dropdown",
+    "text": "Lighting Mode",
+    "value": 1,
+    "items": [
+      "Ambient Soft",
+      "Volumetric Neon",
+      "Cinematic Contrast",
+      "Thermal Driven"
+    ]
+  },
+  "materialStyle": {
+    "type": "dropdown",
+    "text": "Material Style",
+    "value": 0,
+    "items": [
+      "Energy Chrome",
+      "Glass Hologram",
+      "Tactical Alloy",
+      "Wireframe Lattice"
+    ]
+  },
+  "bgMode": {
+    "type": "dropdown",
+    "text": "Backdrop",
+    "value": 1,
+    "items": [
+      "Obsidian Void",
+      "Deep Starfield",
+      "Cyber Grid",
+      "Nebula Mist"
+    ]
+  },
+  "weatherEffect": {
+    "type": "dropdown",
+    "text": "Atmosphere",
+    "value": 0,
+    "items": [
+      "Clear Core",
+      "Neon Rain",
+      "Static Lightning",
+      "Digital Snow",
+      "Energy Sparks"
+    ]
+  },
+  "primaryColor": {
+    "type": "color",
+    "text": "Primary Core Color",
+    "value": "#38BDF8"
+  },
+  "secondaryColor": {
+    "type": "color",
+    "text": "Secondary Energy Color",
+    "value": "#A855F7"
+  },
+  "animSpeed": {
+    "type": "slider",
+    "text": "Animation Speed",
+    "min": 0.2,
+    "max": 2.5,
+    "step": 0.1,
+    "value": 1.0
+  },
+  "particleDensity": {
+    "type": "slider",
+    "text": "Particle Density",
+    "min": 0.1,
+    "max": 1.5,
+    "step": 0.1,
+    "value": 0.8
+  },
+  "cameraSensitivity": {
+    "type": "slider",
+    "text": "Mouse Parallax",
+    "min": 0.0,
+    "max": 2.0,
+    "step": 0.1,
+    "value": 1.0
+  },
+  "hdrHud": {
+    "type": "label",
+    "value": "Holographic HUD & Widgets",
+    "text": "Holographic HUD & Widgets"
+  },
+  "hudStyle": {
+    "type": "dropdown",
+    "text": "HUD Layout Style",
+    "value": 1,
+    "items": [
+      "Minimal",
+      "Tactical",
+      "Glass Panels",
+      "Circular Radials",
+      "Hidden (3D Only)"
+    ]
+  },
+  "hudScale": {
+    "type": "slider",
+    "text": "HUD Scale",
+    "min": 0.7,
+    "max": 1.35,
+    "step": 0.05,
+    "value": 1.0
+  },
+  "showCpu": {
+    "type": "checkbox",
+    "text": "Show CPU Telemetry",
+    "value": true
+  },
+  "showGpu": {
+    "type": "checkbox",
+    "text": "Show GPU Telemetry",
+    "value": true
+  },
+  "showRam": {
+    "type": "checkbox",
+    "text": "Show RAM Reservoir",
+    "value": true
+  },
+  "showNetwork": {
+    "type": "checkbox",
+    "text": "Show Network Stream",
+    "value": true
+  },
+  "showStorage": {
+    "type": "checkbox",
+    "text": "Show Storage Drives",
+    "value": true
+  },
+  "showProcesses": {
+    "type": "checkbox",
+    "text": "Show Top Processes",
+    "value": true
+  },
+  "showClock": {
+    "type": "checkbox",
+    "text": "Show Clock & System Health",
+    "value": true
+  }
+}

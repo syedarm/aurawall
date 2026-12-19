@@ -1,0 +1,11 @@
+{
+  "AppVersion": "2.0.0",
+  "Title": "NOVA: Living Reactor 3D",
+  "Desc": "Real-time Three.js WebGL 3D hardware telemetry universe with 8 switchable scenes, GLSL shaders, holographic HUDs, and GT-730 safe performance scaling.",
+  "Author": "NOVA Wallpaper",
+  "License": "MIT",
+  "Contact": "https://github.com/syedarm/aurawall",
+  "Type": 1,
+  "FileName": "index.html",
+  "Arguments": ""
+}

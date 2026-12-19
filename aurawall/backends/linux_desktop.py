@@ -292,6 +292,12 @@ class LinuxDesktopEmbedder(DesktopEmbedder):
         if session == "x11":
             if not self._has_xprop and self._x11 is None:
                 return f"Linux X11 ({de}). Install xprop (x11-utils) for desktop-layer integration."
+            if "xfce" in de.lower():
+                return (
+                    f"Linux X11 ({de}) desktop-layer integration active "
+                    "(XFCE xfdesktop paints static background and icons onto one opaque window; "
+                    "live animated layers sit above xfdesktop while native static images preserve icons)."
+                )
             return f"Linux X11 ({de}) desktop-layer integration active."
         if session == "wayland":
             if "gnome" in de.lower():

@@ -1,0 +1,1290 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>NOVA: Living Reactor 3D</title>
+<style>
+  :root {
+    --c1: #38bdf8;
+    --c2: #a855f7;
+    --warn: #f59e0b;
+    --hot: #ef4444;
+    --ok: #10b981;
+    --bg-card: rgba(11, 16, 28, 0.62);
+    --border-card: rgba(56, 189, 248, 0.24);
+    --text-main: #f1f5f9;
+    --text-dim: #94a3b8;
+    --hud-scale: 1;
+  }
+  * { box-sizing: border-box; user-select: none; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    overflow: hidden; background: #04070f;
+    font-family: "Segoe UI", "Inter", system-ui, -apple-system, sans-serif;
+    color: var(--text-main);
+  }
+  #gl-canvas {
+    position: fixed; inset: 0; width: 100vw; height: 100vh; display: block;
+  }
+  #webgl-error {
+    position: fixed; inset: 0; display: none; align-items: center; justify-content: center;
+    background: #060913; color: #f87171; font-size: 16px; text-align: center; padding: 32px; z-index: 40;
+  }
+
+  /* Holographic HUD Overlay */
+  #hud {
+    position: fixed; inset: 0; pointer-events: none; z-index: 10;
+    padding: 22px 26px;
+    display: flex; flex-direction: column; justify-content: space-between;
+    transform-origin: center center;
+    transition: opacity 0.28s ease;
+  }
+  #hud.hud-hidden { opacity: 0; visibility: hidden; }
+
+  .hud-top, .hud-bottom {
+    display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; flex-wrap: nowrap;
+  }
+  .hud-bottom { align-items: flex-end; }
+  .hud-col { display: flex; gap: 12px; align-items: stretch; flex-wrap: wrap; }
+
+  .panel {
+    background: var(--bg-card);
+    border: 1px solid var(--border-card);
+    border-radius: 12px;
+    padding: 11px 14px;
+    min-width: 195px;
+    backdrop-filter: blur(8px);
+    box-shadow: 0 8px 28px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.06);
+    transform: scale(var(--hud-scale));
+    transform-origin: top left;
+  }
+  .hud-bottom .panel { transform-origin: bottom left; }
+  .hud-right .panel { transform-origin: top right; }
+  .hud-bottom .hud-right .panel { transform-origin: bottom right; }
+
+  body[data-hud="glass"] .panel {
+    background: rgba(15, 23, 42, 0.34);
+    border-color: rgba(255,255,255,0.16);
+  }
+  body[data-hud="minimal"] .panel {
+    background: rgba(6, 10, 20, 0.35);
+    border-color: transparent;
+    box-shadow: none;
+  }
+  body[data-hud="minimal"] .sub-rows { display: none; }
+  body[data-hud="circular"] .panel {
+    border-radius: 22px;
+    background: radial-gradient(circle at top left, rgba(56,189,248,0.12), rgba(10,14,24,0.68));
+  }
+
+  .hdr-row {
+    display: flex; justify-content: space-between; align-items: center; gap: 10px;
+    margin-bottom: 6px; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase;
+    color: var(--text-dim); font-weight: 700;
+  }
+  .badge {
+    font-size: 10px; padding: 2px 6px; border-radius: 999px;
+    background: rgba(56,189,248,0.14); color: var(--c1); font-weight: 600;
+    letter-spacing: 0.03em;
+  }
+  .badge.warn { background: rgba(245,158,11,0.18); color: #fbbf24; }
+  .badge.hot { background: rgba(239,68,68,0.22); color: #f87171; }
+
+  .gauge-wrap { display: flex; align-items: center; gap: 12px; }
+  svg.radial { width: 58px; height: 58px; flex-shrink: 0; }
+  .radial-track { fill: none; stroke: rgba(148,163,184,0.16); stroke-width: 6; }
+  .radial-arc {
+    fill: none; stroke: var(--c1); stroke-width: 6; stroke-linecap: round;
+    transform: rotate(-90deg); transform-origin: 50% 50%;
+    transition: stroke-dashoffset 0.35s ease, stroke 0.35s ease;
+  }
+  .radial-txt {
+    fill: var(--text-main); font-size: 13px; font-weight: 700;
+    text-anchor: middle; dominant-baseline: central;
+  }
+
+  .stat-col { flex: 1; min-width: 112px; }
+  .stat-big { font-size: 18px; font-weight: 700; line-height: 1.15; }
+  .stat-sub { font-size: 11px; color: var(--text-dim); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 170px; }
+
+  .sub-rows { margin-top: 7px; display: flex; flex-direction: column; gap: 4px; font-size: 11px; }
+  .kv { display: flex; justify-content: space-between; gap: 8px; }
+  .kv span:first-child { color: var(--text-dim); }
+  .kv span:last-child { font-variant-numeric: tabular-nums; font-weight: 600; }
+
+  .cores-grid {
+    display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; margin-top: 7px; height: 22px; align-items: end;
+  }
+  .core-bar-bg { height: 100%; background: rgba(148,163,184,0.14); border-radius: 3px; overflow: hidden; display: flex; align-items: flex-end; }
+  .core-bar-fill { width: 100%; background: linear-gradient(180deg, var(--c1), var(--c2)); border-radius: 3px; transition: height 0.35s ease; }
+
+  .ram-tank-wrap { display: flex; gap: 11px; align-items: center; }
+  .ram-tank {
+    width: 24px; height: 64px; border-radius: 8px; border: 1px solid rgba(56,189,248,0.45);
+    background: rgba(15,23,42,0.75); overflow: hidden; position: relative; flex-shrink: 0;
+  }
+  .ram-liquid {
+    position: absolute; bottom: 0; left: 0; right: 0;
+    background: linear-gradient(180deg, var(--c1), var(--c2));
+    transition: height 0.45s ease;
+  }
+
+  #net-graph { width: 100%; height: 36px; display: block; margin-top: 5px; }
+
+  .disk-bar {
+    height: 6px; border-radius: 999px; background: rgba(148,163,184,0.16); overflow: hidden; margin-top: 3px;
+  }
+  .disk-fill { height: 100%; background: linear-gradient(90deg, var(--c1), var(--c2)); border-radius: 999px; transition: width 0.5s ease; }
+
+  .clock-panel { text-align: right; min-width: 215px; }
+  .clock-time { font-size: 28px; font-weight: 700; letter-spacing: 0.02em; font-variant-numeric: tabular-nums; line-height: 1.05; }
+  .clock-date { font-size: 12px; color: var(--c1); margin-top: 2px; font-weight: 500; }
+  .scene-tag {
+    margin-top: 6px; display: inline-flex; align-items: center; gap: 6px;
+    font-size: 10px; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.08em;
+  }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+</style>
+</head>
+<body data-hud="tactical">
+<canvas id="gl-canvas"></canvas>
+<div id="webgl-error">WebGL 3D context could not initialize on this GPU/driver. Switch Render Mode to Software or Low-Resource in Settings.</div>
+
+<div id="hud">
+  <div class="hud-top">
+    <div class="hud-col">
+      <!-- CPU -->
+      <div class="panel" id="card-cpu">
+        <div class="hdr-row"><span>CPU Reactor</span><span class="badge" id="cpu-badge">AWAITING</span></div>
+        <div class="gauge-wrap">
+          <svg class="radial" viewBox="0 0 64 64">
+            <circle class="radial-track" cx="32" cy="32" r="26" />
+            <circle class="radial-arc" id="cpu-arc" cx="32" cy="32" r="26" stroke-dasharray="163.36" stroke-dashoffset="163.36" />
+            <text class="radial-txt" id="cpu-pct" x="32" y="32">--%</text>
+          </svg>
+          <div class="stat-col">
+            <div class="stat-big" id="cpu-freq">N/A</div>
+            <div class="stat-sub" id="cpu-name">Detecting processor...</div>
+          </div>
+        </div>
+        <div class="cores-grid" id="cpu-cores"></div>
+        <div class="sub-rows">
+          <div class="kv"><span>Temp / Threads</span><span id="cpu-extra">N/A</span></div>
+        </div>
+      </div>
+
+      <!-- GPU -->
+      <div class="panel" id="card-gpu">
+        <div class="hdr-row"><span>GPU Core</span><span class="badge" id="gpu-badge">HW</span></div>
+        <div class="gauge-wrap">
+          <svg class="radial" viewBox="0 0 64 64">
+            <circle class="radial-track" cx="32" cy="32" r="26" />
+            <circle class="radial-arc" id="gpu-arc" cx="32" cy="32" r="26" stroke-dasharray="163.36" stroke-dashoffset="163.36" />
+            <text class="radial-txt" id="gpu-pct" x="32" y="32">N/A</text>
+          </svg>
+          <div class="stat-col">
+            <div class="stat-big" id="gpu-temp">N/A</div>
+            <div class="stat-sub" id="gpu-name">Detecting GPU...</div>
+          </div>
+        </div>
+        <div class="sub-rows">
+          <div class="kv"><span>VRAM Used</span><span id="gpu-vram">N/A</span></div>
+          <div class="kv"><span>Clock / Driver</span><span id="gpu-clk">N/A</span></div>
+        </div>
+      </div>
+
+      <!-- RAM -->
+      <div class="panel" id="card-ram">
+        <div class="hdr-row"><span>RAM Reservoir</span><span class="badge" id="ram-pct">--%</span></div>
+        <div class="ram-tank-wrap">
+          <div class="ram-tank"><div class="ram-liquid" id="ram-liquid" style="height:0%"></div></div>
+          <div class="stat-col">
+            <div class="stat-big" id="ram-used">-- GB</div>
+            <div class="stat-sub" id="ram-avail">Avail: -- GB</div>
+            <div class="sub-rows">
+              <div class="kv"><span>Cached</span><span id="ram-cache">N/A</span></div>
+              <div class="kv"><span>Swap</span><span id="ram-swap">N/A</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="hud-col hud-right">
+      <!-- Clock & Health -->
+      <div class="panel clock-panel" id="card-clock">
+        <div class="clock-time" id="clock-time">00:00:00</div>
+        <div class="clock-date" id="clock-date">NOVA TELEMETRY ENGINE</div>
+        <div class="sub-rows">
+          <div class="kv"><span>OS / Uptime</span><span id="sys-uptime">--</span></div>
+          <div class="kv"><span>Power / FPS</span><span id="sys-power">AC · 30 FPS</span></div>
+        </div>
+        <div class="scene-tag"><span class="dot"></span><span id="scene-label">01. Reactor Core</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="hud-bottom">
+    <div class="hud-col">
+      <!-- Network -->
+      <div class="panel" id="card-net" style="min-width:235px;">
+        <div class="hdr-row"><span>Network Stream</span><span class="badge" id="net-ifaces">OFFLINE</span></div>
+        <div class="sub-rows" style="margin-top:0;">
+          <div class="kv"><span>Download (RX)</span><span id="net-rx" style="color:var(--c1)">0 B/s</span></div>
+          <div class="kv"><span>Upload (TX)</span><span id="net-tx" style="color:var(--c2)">0 B/s</span></div>
+          <div class="kv"><span>TCP / Total</span><span id="net-extra">N/A</span></div>
+        </div>
+        <canvas id="net-graph" width="210" height="36"></canvas>
+      </div>
+
+      <!-- Storage -->
+      <div class="panel" id="card-storage" style="min-width:225px;">
+        <div class="hdr-row"><span>Storage Matrix</span><span class="badge" id="disk-io">I/O 0 KB/s</span></div>
+        <div class="sub-rows" id="storage-list" style="margin-top:2px;"></div>
+      </div>
+    </div>
+
+    <div class="hud-col hud-right">
+      <!-- Top Processes -->
+      <div class="panel" id="card-procs" style="min-width:235px;">
+        <div class="hdr-row"><span>Active Processes</span><span class="badge" id="proc-count">--</span></div>
+        <div class="sub-rows" id="proc-list" style="margin-top:2px;"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="three.min.js"></script>
+<script>
+(() => {
+  "use strict";
+
+  // ---------------------------------------------------------------------------
+  // 1. State & Property Configuration (Synced with LivelyProperties.json)
+  // ---------------------------------------------------------------------------
+  const ENV_NAMES = [
+    "Reactor Core", "Cyberpunk City", "Space Command", "Digital Matrix",
+    "Mechanical Universe", "Network Universe", "Glass Hardware", "Dark Matter"
+  ];
+  const PALETTES = [
+    { c1: "#38bdf8", c2: "#a855f7", bg: 0x040814 }, // Reactor Cyan
+    { c1: "#22d3ee", c2: "#ec4899", bg: 0x070412 }, // Cyber Neon
+    { c1: "#10b981", c2: "#34d399", bg: 0x020c08 }, // Matrix Bio
+    { c1: "#8b5cf6", c2: "#ec4899", bg: 0x070514 }, // Quantum Violet
+    { c1: "#f59e0b", c2: "#ef4444", bg: 0x100703 }, // Thermal Amber
+    { c1: "#f43f5e", c2: "#fb923c", bg: 0x120308 }, // Crimson Surge
+  ];
+  const PERF_PROFILES = [
+    { label: "ULTRA", fps: 60, dpr: 1.5, particles: 1400 },
+    { label: "HIGH", fps: 45, dpr: 1.0, particles: 900 },
+    { label: "BALANCED", fps: 30, dpr: 0.85, particles: 520 },
+    { label: "LOW", fps: 24, dpr: 0.70, particles: 260 },
+    { label: "ECO", fps: 15, dpr: 0.55, particles: 110 },
+  ];
+  const HUD_MODES = ["minimal", "tactical", "glass", "circular", "hidden"];
+
+  const props = {
+    environment: 0,
+    perfProfile: 2, // Balanced GT-730 safe default
+    cameraMode: 0,
+    colorPalette: 0,
+    lightingMode: 1,
+    materialStyle: 0,
+    bgMode: 1,
+    weatherEffect: 0,
+    primaryColor: "#38BDF8",
+    secondaryColor: "#A855F7",
+    animSpeed: 1.0,
+    particleDensity: 0.8,
+    cameraSensitivity: 1.0,
+    hudStyle: 1,
+    hudScale: 1.0,
+    showCpu: true,
+    showGpu: true,
+    showRam: true,
+    showNetwork: true,
+    showStorage: true,
+    showProcesses: true,
+    showClock: true,
+  };
+
+  // Real telemetry state (strictly NO invented numbers!)
+  const tel = {
+    hasData: false,
+    cpuPct: 0,
+    cpuFreq: null,
+    cpuTemp: null,
+    cpuName: "Awaiting CPU telemetry...",
+    perCore: [],
+    threads: null,
+    procsTotal: null,
+    uptimeSec: null,
+    gpuName: "Awaiting GPU telemetry...",
+    gpuPct: null,
+    gpuTemp: null,
+    gpuVramUsed: null,
+    gpuVramTot: null,
+    gpuClock: null,
+    gpuDriver: null,
+    ramPct: 0,
+    ramUsedMb: 0,
+    ramTotMb: 0,
+    ramAvailMb: 0,
+    ramCacheMb: null,
+    ramSwapUsedMb: null,
+    ramSwapTotMb: null,
+    netDownBps: 0,
+    netUpBps: 0,
+    netTotalDown: 0,
+    netTotalUp: 0,
+    netIfaces: [],
+    netTcp: null,
+    diskReadBps: 0,
+    diskWriteBps: 0,
+    volumes: [],
+    topProcs: [],
+    onBattery: false,
+    batteryPct: null,
+    osName: "",
+    rxHistory: new Array(36).fill(0),
+    txHistory: new Array(36).fill(0),
+    actualFps: 30,
+  };
+
+  // ---------------------------------------------------------------------------
+  // 2. Three.js Renderer, Camera & Lighting Setup
+  // ---------------------------------------------------------------------------
+  const canvas = document.getElementById("gl-canvas");
+  let renderer, scene, camera;
+  try {
+    renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: false, // MSAA off preserves GT-730 fill-rate
+      powerPreference: "high-performance",
+      alpha: false,
+    });
+  } catch (e) {
+    document.getElementById("webgl-error").style.display = "flex";
+    throw e;
+  }
+
+  scene = new THREE.Scene();
+  scene.fog = new THREE.FogExp2(0x040814, 0.042);
+
+  camera = new THREE.PerspectiveCamera(54, window.innerWidth / Math.max(1, window.innerHeight), 0.1, 180);
+  camera.position.set(0, 2.6, 11.5);
+
+  const ambientLight = new THREE.AmbientLight(0x88b4e6, 0.55);
+  scene.add(ambientLight);
+
+  const keyLight = new THREE.PointLight(0x38bdf8, 2.6, 45);
+  keyLight.position.set(0, 4, 4);
+  scene.add(keyLight);
+
+  const rimLight = new THREE.PointLight(0xa855f7, 2.2, 42);
+  rimLight.position.set(-7, 5, -5);
+  scene.add(rimLight);
+
+  const warmLight = new THREE.PointLight(0xf59e0b, 0.0, 32);
+  warmLight.position.set(6, -2, 3);
+  scene.add(warmLight);
+
+  // Shared materials rebuilt/updated dynamically when palette/material style changes
+  const c1 = new THREE.Color(props.primaryColor);
+  const c2 = new THREE.Color(props.secondaryColor);
+
+  const metalMat = new THREE.MeshStandardMaterial({
+    color: 0x162238, metalness: 0.78, roughness: 0.25, emissive: 0x091628, emissiveIntensity: 0.45,
+  });
+  const glassMat = new THREE.MeshPhysicalMaterial({
+    color: 0x7dd3fc, transparent: true, opacity: 0.22, roughness: 0.1, metalness: 0.1,
+    side: THREE.DoubleSide, depthWrite: false,
+  });
+  const glowMat1 = new THREE.MeshBasicMaterial({ color: c1, transparent: true, opacity: 0.85 });
+  const glowMat2 = new THREE.MeshBasicMaterial({ color: c2, transparent: true, opacity: 0.8 });
+  const wireMat = new THREE.MeshBasicMaterial({ color: c1, wireframe: true, transparent: true, opacity: 0.35 });
+
+  // Custom GLSL Reactor Plasma Shader
+  const reactorShaderUniforms = {
+    uTime: { value: 0 },
+    uCpu: { value: 0.2 },
+    uHeat: { value: 0.2 },
+    uColorA: { value: c1.clone() },
+    uColorB: { value: c2.clone() },
+  };
+  const reactorShaderMat = new THREE.ShaderMaterial({
+    uniforms: reactorShaderUniforms,
+    vertexShader: `
+      uniform float uTime;
+      uniform float uCpu;
+      varying vec3 vNormal;
+      varying vec3 vPos;
+      void main() {
+        vNormal = normalize(normalMatrix * normal);
+        float pulse = sin(position.x * 4.0 + uTime * (1.8 + uCpu * 4.0))
+                    * cos(position.y * 4.0 - uTime * 2.1)
+                    * (0.04 + uCpu * 0.12);
+        vec3 displaced = position + normal * pulse;
+        vPos = (modelViewMatrix * vec4(displaced, 1.0)).xyz;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(displaced, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform float uCpu;
+      uniform float uHeat;
+      uniform vec3 uColorA;
+      uniform vec3 uColorB;
+      varying vec3 vNormal;
+      varying vec3 vPos;
+      void main() {
+        vec3 viewDir = normalize(-vPos);
+        float fresnel = pow(1.0 - max(0.0, dot(normalize(vNormal), viewDir)), 2.2);
+        float wave = 0.5 + 0.5 * sin(vPos.y * 6.0 - uTime * 3.0);
+        vec3 base = mix(uColorA, uColorB, wave);
+        vec3 hot = mix(base, vec3(1.0, 0.32, 0.18), clamp(uHeat, 0.0, 0.85));
+        float intensity = 0.55 + uCpu * 0.9 + fresnel * 1.1;
+        gl_FragColor = vec4(hot * intensity, 0.95);
+      }
+    `,
+    transparent: true,
+  });
+
+  // ---------------------------------------------------------------------------
+  // 3. Background Starfield / Grid + Weather Particles + Click Ripples
+  // ---------------------------------------------------------------------------
+  const bgGroup = new THREE.Group();
+  scene.add(bgGroup);
+
+  const gridHelper = new THREE.GridHelper(64, 42, 0x38bdf8, 0x132038);
+  gridHelper.position.y = -4.2;
+  gridHelper.material.transparent = true;
+  gridHelper.material.opacity = 0.38;
+  bgGroup.add(gridHelper);
+
+  const MAX_PARTICLES = 1500;
+  const pPos = new Float32Array(MAX_PARTICLES * 3);
+  const pVel = new Float32Array(MAX_PARTICLES * 3);
+  for (let i = 0; i < MAX_PARTICLES; i++) {
+    pPos[i * 3] = (Math.random() - 0.5) * 44;
+    pPos[i * 3 + 1] = (Math.random() - 0.5) * 26;
+    pPos[i * 3 + 2] = (Math.random() - 0.5) * 34 - 4;
+    pVel[i * 3] = (Math.random() - 0.5) * 0.4;
+    pVel[i * 3 + 1] = (Math.random() - 0.5) * 0.4;
+    pVel[i * 3 + 2] = (Math.random() - 0.5) * 0.4;
+  }
+  const pGeo = new THREE.BufferGeometry();
+  pGeo.setAttribute("position", new THREE.BufferAttribute(pPos, 3));
+  const pMat = new THREE.PointsMaterial({ color: c1, size: 0.11, transparent: true, opacity: 0.78 });
+  const particleField = new THREE.Points(pGeo, pMat);
+  scene.add(particleField);
+
+  const ripples = [];
+  const rippleGeo = new THREE.RingGeometry(0.35, 0.46, 32);
+  function spawnRipple(nx, ny) {
+    const mat = new THREE.MeshBasicMaterial({ color: c1, side: THREE.DoubleSide, transparent: true, opacity: 0.9 });
+    const m = new THREE.Mesh(rippleGeo, mat);
+    m.position.set(nx * 5.0, ny * 3.0, 2.0);
+    m.userData = { age: 0 };
+    scene.add(m);
+    ripples.push(m);
+  }
+
+  // ---------------------------------------------------------------------------
+  // 4. Eight Distinct Procedural 3D Environments (Switchable Live!)
+  // ---------------------------------------------------------------------------
+  const envGroups = [];
+  function makeGroup(idx) {
+    const g = new THREE.Group();
+    g.visible = idx === props.environment;
+    scene.add(g);
+    envGroups[idx] = g;
+    return g;
+  }
+
+  // --- ENV 0: REACTOR CORE ---
+  const reactorEnv = (() => {
+    const g = makeGroup(0);
+    const coreMesh = new THREE.Mesh(new THREE.IcosahedronGeometry(1.55, 4), reactorShaderMat);
+    g.add(coreMesh);
+
+    const ring1 = new THREE.Mesh(new THREE.TorusGeometry(2.55, 0.08, 12, 64), glowMat1);
+    const ring2 = new THREE.Mesh(new THREE.TorusGeometry(3.1, 0.06, 12, 64), glowMat2);
+    const ring3 = new THREE.Mesh(new THREE.TorusGeometry(3.65, 0.05, 12, 64), wireMat);
+    g.add(ring1, ring2, ring3);
+
+    // Per-core pillars orbiting core
+    const coreBars = [];
+    const barGeo = new THREE.BoxGeometry(0.24, 1.0, 0.24);
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      const m = new THREE.Mesh(barGeo, glowMat1.clone());
+      m.position.set(Math.cos(a) * 4.5, -0.6, Math.sin(a) * 4.5);
+      g.add(m);
+      coreBars.push(m);
+    }
+
+    // Glass RAM Liquid Reservoir on Left
+    const tankGroup = new THREE.Group();
+    tankGroup.position.set(-5.6, -0.3, 0.6);
+    const shell = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.75, 3.2, 20, 1, true), glassMat);
+    const capTop = new THREE.Mesh(new THREE.TorusGeometry(0.75, 0.05, 8, 28), metalMat);
+    capTop.rotation.x = Math.PI / 2;
+    capTop.position.y = 1.6;
+    const capBot = capTop.clone();
+    capBot.position.y = -1.6;
+    const liquid = new THREE.Mesh(new THREE.CylinderGeometry(0.66, 0.66, 3.0, 18), glowMat2);
+    tankGroup.add(shell, capTop, capBot, liquid);
+    g.add(tankGroup);
+
+    // GPU Cooling Turbine + Hologram Discs on Right
+    const gpuFanGroup = new THREE.Group();
+    gpuFanGroup.position.set(5.6, 0.2, 0.4);
+    const shroud = new THREE.Mesh(new THREE.TorusGeometry(1.15, 0.14, 10, 32), metalMat);
+    gpuFanGroup.add(shroud);
+    const rotor = new THREE.Group();
+    for (let b = 0; b < 7; b++) {
+      const blade = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.95, 0.05), glowMat1);
+      blade.rotation.z = (b / 7) * Math.PI * 2;
+      blade.rotation.y = 0.42;
+      rotor.add(blade);
+    }
+    gpuFanGroup.add(rotor);
+    g.add(gpuFanGroup);
+
+    return { g, coreMesh, ring1, ring2, ring3, coreBars, liquid, rotor };
+  })();
+
+  // --- ENV 1: CYBERPUNK CITY ---
+  const cyberEnv = (() => {
+    const g = makeGroup(1);
+    const towers = [];
+    const tGeo = new THREE.BoxGeometry(0.75, 1, 0.75);
+    for (let x = -6; x <= 6; x++) {
+      for (let z = -5; z <= 1; z++) {
+        if (Math.abs(x) <= 1 && Math.abs(z + 1) <= 1) continue;
+        const h = 1.2 + Math.random() * 4.4;
+        const mat = Math.random() > 0.6 ? glowMat1.clone() : metalMat.clone();
+        mat.transparent = true;
+        mat.opacity = mat === glowMat1 ? 0.55 : 0.92;
+        const mesh = new THREE.Mesh(tGeo, mat);
+        mesh.position.set(x * 1.45, -4.0 + h / 2, z * 1.65);
+        mesh.scale.y = h;
+        mesh.userData = { baseH: h, phase: Math.random() * 6.28 };
+        g.add(mesh);
+        towers.push(mesh);
+      }
+    }
+    // Moving data streams (download blue + upload purple)
+    const streams = [];
+    const sGeo = new THREE.BoxGeometry(0.9, 0.07, 0.14);
+    for (let i = 0; i < 32; i++) {
+      const isDown = i % 2 === 0;
+      const m = new THREE.Mesh(sGeo, isDown ? glowMat1 : glowMat2);
+      m.position.set((Math.random() - 0.5) * 18, -3.5 + (i % 5) * 0.85, -7 + (i % 6) * 2.2);
+      m.userData = { dir: isDown ? 1 : -1, speed: 3 + Math.random() * 5 };
+      g.add(m);
+      streams.push(m);
+    }
+    const sun = new THREE.Mesh(new THREE.CircleGeometry(3.5, 48), reactorShaderMat);
+    sun.position.set(0, 2.2, -13);
+    g.add(sun);
+    return { g, towers, streams, sun };
+  })();
+
+  // --- ENV 2: SPACE COMMAND ---
+  const spaceEnv = (() => {
+    const g = makeGroup(2);
+    const planet = new THREE.Mesh(new THREE.IcosahedronGeometry(2.3, 2), wireMat);
+    const planetCore = new THREE.Mesh(new THREE.SphereGeometry(2.05, 24, 24), metalMat);
+    const radar = new THREE.Mesh(new THREE.RingGeometry(2.8, 3.6, 48, 1, 0, Math.PI * 0.45), glowMat1);
+    radar.rotation.x = -Math.PI / 2.2;
+    const eqRing = new THREE.Mesh(new THREE.TorusGeometry(3.3, 0.04, 8, 64), glowMat2);
+    eqRing.rotation.x = Math.PI / 2.2;
+    g.add(planet, planetCore, radar, eqRing);
+
+    const sats = [];
+    const sGeo = new THREE.OctahedronGeometry(0.35, 0);
+    for (let i = 0; i < 4; i++) {
+      const m = new THREE.Mesh(sGeo, i % 2 === 0 ? glowMat1 : glowMat2);
+      m.userData = { radius: 4.1 + i * 0.45, offset: i * 1.57, tilt: (i - 1.5) * 0.3 };
+      g.add(m);
+      sats.push(m);
+    }
+    return { g, planet, radar, eqRing, sats };
+  })();
+
+  // --- ENV 3: DIGITAL MATRIX ---
+  const matrixEnv = (() => {
+    const g = makeGroup(3);
+    const die = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.45, 2.8), reactorShaderMat);
+    die.position.y = -1.6;
+    g.add(die);
+
+    const nodes = [];
+    const nGeo = new THREE.BoxGeometry(0.42, 1.0, 0.42);
+    for (let ix = -4; ix <= 4; ix++) {
+      for (let iz = -4; iz <= 4; iz++) {
+        if (Math.abs(ix) <= 1 && Math.abs(iz) <= 1) continue;
+        if ((ix + iz) % 2 !== 0) continue;
+        const m = new THREE.Mesh(nGeo, glowMat1.clone());
+        m.position.set(ix * 1.25, -2.0, iz * 1.25);
+        m.userData = { idx: nodes.length, phase: (ix * 0.5 + iz * 0.7) };
+        g.add(m);
+        nodes.push(m);
+      }
+    }
+    return { g, die, nodes };
+  })();
+
+  // --- ENV 4: MECHANICAL UNIVERSE ---
+  const mechEnv = (() => {
+    const g = makeGroup(4);
+    function createGear(radius, teeth, mat) {
+      const grp = new THREE.Group();
+      grp.add(new THREE.Mesh(new THREE.TorusGeometry(radius, radius * 0.16, 10, 32), mat));
+      grp.add(new THREE.Mesh(new THREE.TorusGeometry(radius * 0.4, radius * 0.1, 8, 20), metalMat));
+      const tGeo = new THREE.BoxGeometry(radius * 0.18, radius * 0.24, radius * 0.22);
+      for (let i = 0; i < teeth; i++) {
+        const a = (i / teeth) * Math.PI * 2;
+        const tooth = new THREE.Mesh(tGeo, mat);
+        tooth.position.set(Math.cos(a) * (radius + radius * 0.16), Math.sin(a) * (radius + radius * 0.16), 0);
+        tooth.rotation.z = a;
+        grp.add(tooth);
+      }
+      return grp;
+    }
+    const mainGear = createGear(2.1, 16, glowMat1);
+    const subA = createGear(1.25, 10, glowMat2);
+    subA.position.set(3.55, 0.9, -0.3);
+    const subB = createGear(1.45, 12, glowMat2);
+    subB.position.set(-3.7, -0.8, 0.4);
+    const flywheel = new THREE.Mesh(new THREE.SphereGeometry(0.95, 24, 24), reactorShaderMat);
+    g.add(mainGear, subA, subB, flywheel);
+    return { g, mainGear, subA, subB, flywheel };
+  })();
+
+  // --- ENV 5: NETWORK UNIVERSE ---
+  const netEnv = (() => {
+    const g = makeGroup(5);
+    const globe = new THREE.Mesh(new THREE.IcosahedronGeometry(2.6, 2), wireMat);
+    g.add(globe);
+    const hubs = [];
+    const hGeo = new THREE.SphereGeometry(0.14, 10, 10);
+    const dirs = [];
+    for (let i = 0; i < 18; i++) {
+      const phi = Math.acos(1 - (2 * (i + 0.5)) / 18);
+      const theta = Math.PI * (1 + Math.sqrt(5)) * i;
+      const v = new THREE.Vector3(
+        Math.sin(phi) * Math.cos(theta),
+        Math.cos(phi),
+        Math.sin(phi) * Math.sin(theta)
+      ).multiplyScalar(2.65);
+      dirs.push(v);
+      const m = new THREE.Mesh(hGeo, i % 3 === 0 ? glowMat2 : glowMat1);
+      m.position.copy(v);
+      globe.add(m);
+      hubs.push(m);
+    }
+    const packets = [];
+    const pkGeo = new THREE.SphereGeometry(0.09, 8, 8);
+    for (let i = 0; i < 24; i++) {
+      const m = new THREE.Mesh(pkGeo, i % 2 === 0 ? glowMat1 : glowMat2);
+      m.userData = { a: i % dirs.length, b: (i + 5) % dirs.length, t: Math.random() };
+      globe.add(m);
+      packets.push(m);
+    }
+    return { g, globe, dirs, packets };
+  })();
+
+  // --- ENV 6: GLASS HARDWARE ---
+  const hwEnv = (() => {
+    const g = makeGroup(6);
+    const chassis = new THREE.Mesh(new THREE.BoxGeometry(7.2, 4.4, 2.2), glassMat);
+    const frame = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(7.2, 4.4, 2.2)), new THREE.LineBasicMaterial({ color: c1 }));
+    const cpuSocket = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.5, 0.35), reactorShaderMat);
+    cpuSocket.position.set(-1.3, 0.85, 0.1);
+    // 4 RAM DIMMs
+    const dimms = [];
+    for (let i = 0; i < 4; i++) {
+      const d = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.8, 0.35), glowMat2.clone());
+      d.position.set(0.35 + i * 0.35, 0.85, 0.15);
+      g.add(d);
+      dimms.push(d);
+    }
+    // Dual-fan GPU card below
+    const gpuCard = new THREE.Mesh(new THREE.BoxGeometry(4.2, 1.15, 0.45), metalMat);
+    gpuCard.position.set(0.3, -1.0, 0.3);
+    const fanL = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.06, 8, 20), glowMat1);
+    fanL.position.set(-0.7, -1.0, 0.56);
+    const fanR = fanL.clone();
+    fanR.position.x = 1.3;
+    // Storage Bay right
+    const ssd = new THREE.Mesh(new THREE.BoxGeometry(1.1, 2.2, 0.25), glowMat1);
+    ssd.position.set(2.55, 0.5, -0.2);
+
+    g.add(chassis, frame, cpuSocket, gpuCard, fanL, fanR, ssd);
+    return { g, cpuSocket, dimms, fanL, fanR, ssd };
+  })();
+
+  // --- ENV 7: DARK MATTER ---
+  const darkEnv = (() => {
+    const g = makeGroup(7);
+    const horizon = new THREE.Mesh(new THREE.SphereGeometry(1.4, 32, 32), new THREE.MeshBasicMaterial({ color: 0x020306 }));
+    const halo = new THREE.Mesh(new THREE.RingGeometry(1.55, 2.8, 64), reactorShaderMat);
+    halo.material = reactorShaderMat.clone();
+    halo.material.side = THREE.DoubleSide;
+    const disk1 = new THREE.Mesh(new THREE.TorusGeometry(3.5, 0.02, 8, 96), glowMat1);
+    disk1.rotation.x = Math.PI / 2.6;
+    const disk2 = new THREE.Mesh(new THREE.TorusGeometry(4.3, 0.015, 8, 96), glowMat2);
+    disk2.rotation.y = Math.PI / 3.2;
+    g.add(horizon, halo, disk1, disk2);
+    return { g, halo, disk1, disk2 };
+  })();
+
+  // ---------------------------------------------------------------------------
+  // 5. Visual Customization Application + HUD Updaters
+  // ---------------------------------------------------------------------------
+  function applyVisualSettings() {
+    const pal = PALETTES[props.colorPalette] || PALETTES[0];
+    const col1 = new THREE.Color(props.primaryColor || pal.c1);
+    const col2 = new THREE.Color(props.secondaryColor || pal.c2);
+
+    document.documentElement.style.setProperty("--c1", "#" + col1.getHexString());
+    document.documentElement.style.setProperty("--c2", "#" + col2.getHexString());
+    document.documentElement.style.setProperty("--hud-scale", String(props.hudScale));
+
+    glowMat1.color.copy(col1);
+    glowMat2.color.copy(col2);
+    wireMat.color.copy(col1);
+    keyLight.color.copy(col1);
+    rimLight.color.copy(col2);
+    pMat.color.copy(col1);
+    reactorShaderUniforms.uColorA.value.copy(col1);
+    reactorShaderUniforms.uColorB.value.copy(col2);
+
+    // Environment switch
+    envGroups.forEach((grp, idx) => { grp.visible = idx === props.environment; });
+    document.getElementById("scene-label").textContent =
+      `0${props.environment + 1}. ${ENV_NAMES[props.environment] || "Reactor Core"}`;
+
+    // Background mode
+    const bgHex = props.bgMode === 0 ? 0x020409 : pal.bg;
+    renderer.setClearColor(bgHex, 1);
+    scene.fog.color.setHex(bgHex);
+    scene.fog.density = props.bgMode === 3 ? 0.07 : (props.bgMode === 0 ? 0.015 : 0.038);
+    gridHelper.visible = props.bgMode === 2 || props.environment === 1 || props.environment === 3;
+    particleField.visible = props.bgMode !== 0 || props.weatherEffect !== 0;
+
+    // Material style
+    const matIdx = props.materialStyle;
+    metalMat.wireframe = matIdx === 3;
+    metalMat.roughness = matIdx === 2 ? 0.52 : 0.22;
+    metalMat.metalness = matIdx === 1 ? 0.25 : 0.82;
+    glassMat.opacity = matIdx === 1 ? 0.34 : 0.2;
+
+    // HUD style & widget visibility
+    const hudEl = document.getElementById("hud");
+    const mode = HUD_MODES[props.hudStyle] || "tactical";
+    document.body.dataset.hud = mode;
+    hudEl.classList.toggle("hud-hidden", mode === "hidden");
+
+    const vis = [
+      ["card-cpu", props.showCpu],
+      ["card-gpu", props.showGpu],
+      ["card-ram", props.showRam],
+      ["card-net", props.showNetwork],
+      ["card-storage", props.showStorage],
+      ["card-procs", props.showProcesses],
+      ["card-clock", props.showClock],
+    ];
+    vis.forEach(([id, show]) => {
+      const el = document.getElementById(id);
+      if (el) el.style.display = show ? "" : "none";
+    });
+
+    // Renderer pixel ratio cap by performance profile
+    const prof = activeProfile();
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, prof.dpr));
+    renderer.setSize(window.innerWidth, window.innerHeight, false);
+  }
+
+  function activeProfile() {
+    if (tel.onBattery && props.perfProfile < 3) return PERF_PROFILES[4]; // Battery -> ECO automatically
+    return PERF_PROFILES[props.perfProfile] || PERF_PROFILES[2];
+  }
+
+  function fmtBytesPerSec(bps) {
+    if (bps == null || isNaN(bps)) return "N/A";
+    if (bps < 1024) return `${Math.round(bps)} B/s`;
+    if (bps < 1024 * 1024) return `${(bps / 1024).toFixed(1)} KB/s`;
+    return `${(bps / (1024 * 1024)).toFixed(2)} MB/s`;
+  }
+
+  function fmtUptime(sec) {
+    if (sec == null) return "N/A";
+    const h = Math.floor(sec / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    return `${h}h ${m}m`;
+  }
+
+  function setGauge(arcId, txtId, pctVal, available = true) {
+    const circ = 163.36;
+    const arc = document.getElementById(arcId);
+    const txt = document.getElementById(txtId);
+    if (!available || pctVal == null) {
+      arc.style.strokeDashoffset = String(circ);
+      txt.textContent = "N/A";
+      return;
+    }
+    const clamped = Math.max(0, Math.min(100, pctVal));
+    arc.style.strokeDashoffset = String(circ * (1 - clamped / 100));
+    arc.style.stroke = clamped > 85 ? "var(--hot)" : (clamped > 65 ? "var(--warn)" : "var(--c1)");
+    txt.textContent = `${Math.round(clamped)}%`;
+  }
+
+  function updateHudDom() {
+    if (!tel.hasData) return;
+
+    // CPU
+    setGauge("cpu-arc", "cpu-pct", tel.cpuPct, true);
+    document.getElementById("cpu-name").textContent = tel.cpuName;
+    document.getElementById("cpu-freq").textContent = tel.cpuFreq != null ? `${Math.round(tel.cpuFreq)} MHz` : "N/A";
+    const cpuBadge = document.getElementById("cpu-badge");
+    cpuBadge.textContent = tel.cpuPct > 85 ? "SURGE" : (tel.cpuPct > 55 ? "ACTIVE" : "NOMINAL");
+    cpuBadge.className = "badge" + (tel.cpuPct > 85 ? " hot" : (tel.cpuPct > 55 ? " warn" : ""));
+    const tStr = tel.cpuTemp != null ? `${tel.cpuTemp}°C` : "Temp N/A";
+    const thStr = tel.threads != null ? `${tel.threads} thr` : "N/A";
+    document.getElementById("cpu-extra").textContent = `${tStr} · ${thStr}`;
+
+    const coresEl = document.getElementById("cpu-cores");
+    if (tel.perCore.length > 0) {
+      if (coresEl.children.length !== Math.min(12, tel.perCore.length)) {
+        coresEl.innerHTML = "";
+        coresEl.style.gridTemplateColumns = `repeat(${Math.min(12, tel.perCore.length)}, 1fr)`;
+        for (let i = 0; i < Math.min(12, tel.perCore.length); i++) {
+          coresEl.innerHTML += `<div class="core-bar-bg"><div class="core-bar-fill" style="height:5%"></div></div>`;
+        }
+      }
+      Array.from(coresEl.children).forEach((box, idx) => {
+        const fill = box.firstElementChild;
+        if (fill) fill.style.height = `${Math.max(4, Math.min(100, tel.perCore[idx] || 0))}%`;
+      });
+    }
+
+    // GPU
+    setGauge("gpu-arc", "gpu-pct", tel.gpuPct, tel.gpuPct != null);
+    document.getElementById("gpu-name").textContent = tel.gpuName;
+    document.getElementById("gpu-temp").textContent = tel.gpuTemp != null ? `${tel.gpuTemp}°C` : "Temp N/A";
+    document.getElementById("gpu-vram").textContent =
+      (tel.gpuVramUsed != null && tel.gpuVramTot != null)
+        ? `${Math.round(tel.gpuVramUsed)} / ${Math.round(tel.gpuVramTot)} MB`
+        : "N/A";
+    document.getElementById("gpu-clk").textContent =
+      `${tel.gpuClock != null ? Math.round(tel.gpuClock) + " MHz" : "Clk N/A"} · ${tel.gpuDriver || "N/A"}`;
+    const gpuBadge = document.getElementById("gpu-badge");
+    gpuBadge.textContent = tel.gpuPct != null ? "3D LOAD" : (tel.gpuTemp != null ? `${tel.gpuTemp}°C` : "LIMITED");
+    gpuBadge.className = "badge" + ((tel.gpuTemp || 0) > 80 ? " hot" : "");
+
+    // RAM
+    document.getElementById("ram-pct").textContent = `${Math.round(tel.ramPct)}%`;
+    document.getElementById("ram-liquid").style.height = `${Math.max(4, Math.min(100, tel.ramPct))}%`;
+    document.getElementById("ram-used").textContent =
+      `${(tel.ramUsedMb / 1024).toFixed(1)} / ${(tel.ramTotMb / 1024).toFixed(1)} GB`;
+    document.getElementById("ram-avail").textContent = `Avail: ${(tel.ramAvailMb / 1024).toFixed(1)} GB`;
+    document.getElementById("ram-cache").textContent = tel.ramCacheMb != null ? `${(tel.ramCacheMb / 1024).toFixed(1)} GB` : "N/A";
+    document.getElementById("ram-swap").textContent =
+      (tel.ramSwapUsedMb != null && tel.ramSwapTotMb)
+        ? `${(tel.ramSwapUsedMb / 1024).toFixed(1)}/${(tel.ramSwapTotMb / 1024).toFixed(1)} GB`
+        : "N/A";
+
+    // Network
+    document.getElementById("net-ifaces").textContent = tel.netIfaces.length ? tel.netIfaces.slice(0, 2).join(", ") : "NONE";
+    document.getElementById("net-rx").textContent = fmtBytesPerSec(tel.netDownBps);
+    document.getElementById("net-tx").textContent = fmtBytesPerSec(tel.netUpBps);
+    const rxGb = (tel.netTotalDown / (1024 ** 3)).toFixed(2);
+    document.getElementById("net-extra").textContent =
+      `${tel.netTcp != null ? tel.netTcp + " TCP" : "TCP N/A"} · ${rxGb} GB RX`;
+    drawNetSparkline();
+
+    // Storage
+    document.getElementById("disk-io").textContent =
+      `R ${fmtBytesPerSec(tel.diskReadBps)} · W ${fmtBytesPerSec(tel.diskWriteBps)}`;
+    const stList = document.getElementById("storage-list");
+    stList.innerHTML = tel.volumes.slice(0, 3).map(v => `
+      <div>
+        <div class="kv"><span>${v.mount} (${v.free_gb} GB free)</span><span>${v.percent}%</span></div>
+        <div class="disk-bar"><div class="disk-fill" style="width:${Math.min(100, v.percent)}%"></div></div>
+      </div>
+    `).join("") || `<div class="kv"><span>Volumes</span><span>N/A</span></div>`;
+
+    // Processes
+    document.getElementById("proc-count").textContent = tel.procsTotal != null ? `${tel.procsTotal} procs` : "PROCS";
+    const pList = document.getElementById("proc-list");
+    pList.innerHTML = tel.topProcs.slice(0, 4).map(p => `
+      <div class="kv"><span>${p.name}</span><span>${p.cpu_pct}% · ${Math.round(p.ram_mb)}M</span></div>
+    `).join("") || `<div class="kv"><span>Process monitor</span><span>N/A</span></div>`;
+
+    // Health
+    document.getElementById("sys-uptime").textContent = `${tel.osName} · ${fmtUptime(tel.uptimeSec)}`;
+    const pwrTxt = tel.onBattery ? `BAT ${tel.batteryPct ?? ""}%` : "AC Power";
+    document.getElementById("sys-power").textContent = `${pwrTxt} · ${activeProfile().label} ${tel.actualFps} FPS`;
+  }
+
+  function drawNetSparkline() {
+    const c = document.getElementById("net-graph");
+    if (!c) return;
+    const ctx = c.getContext("2d");
+    const w = c.width, h = c.height;
+    ctx.clearRect(0, 0, w, h);
+    const maxVal = Math.max(1024, ...tel.rxHistory, ...tel.txHistory);
+
+    function strokeLine(arr, color) {
+      ctx.beginPath();
+      arr.forEach((v, i) => {
+        const x = (i / Math.max(1, arr.length - 1)) * w;
+        const y = h - 3 - (Math.min(1, v / maxVal) * (h - 6));
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      });
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+    }
+    strokeLine(tel.rxHistory, getComputedStyle(document.documentElement).getPropertyValue("--c1").trim() || "#38bdf8");
+    strokeLine(tel.txHistory, getComputedStyle(document.documentElement).getPropertyValue("--c2").trim() || "#a855f7");
+  }
+
+  // Clock updater
+  function updateClock() {
+    const d = new Date();
+    document.getElementById("clock-time").textContent = d.toLocaleTimeString([], { hour12: false });
+    document.getElementById("clock-date").textContent = d.toLocaleDateString([], {
+      weekday: "short", year: "numeric", month: "short", day: "numeric"
+    }).toUpperCase();
+  }
+  setInterval(updateClock, 1000);
+  updateClock();
+
+  // ---------------------------------------------------------------------------
+  // 6. Telemetry Receivers (NOVA + Lively Fallback)
+  // ---------------------------------------------------------------------------
+  window.novaTelemetryUpdate = function (snap) {
+    if (!snap || typeof snap !== "object") return;
+    tel.hasData = true;
+    const cpu = snap.cpu || {};
+    const gpu = snap.gpu || {};
+    const mem = snap.memory || {};
+    const net = snap.network || {};
+    const sto = snap.storage || {};
+    const sys = snap.system || {};
+
+    tel.cpuName = cpu.name || "CPU";
+    tel.cpuPct = Number(cpu.utilization?.value || 0);
+    tel.perCore = Array.isArray(cpu.per_core?.value) ? cpu.per_core.value : [];
+    tel.cpuFreq = cpu.frequency_mhz?.available ? cpu.frequency_mhz.value : null;
+    tel.cpuTemp = cpu.temperature_c?.available ? cpu.temperature_c.value : null;
+    tel.threads = cpu.threads?.available ? cpu.threads.value : null;
+    tel.uptimeSec = cpu.uptime_sec?.available ? cpu.uptime_sec.value : null;
+
+    tel.gpuName = gpu.name || "GPU";
+    tel.gpuPct = gpu.utilization?.available ? Number(gpu.utilization.value) : null;
+    tel.gpuTemp = gpu.temperature_c?.available ? Number(gpu.temperature_c.value) : null;
+    tel.gpuVramUsed = gpu.vram_used_mb?.available ? Number(gpu.vram_used_mb.value) : null;
+    tel.gpuVramTot = gpu.vram_total_mb?.available ? Number(gpu.vram_total_mb.value) : null;
+    tel.gpuClock = gpu.clock_mhz?.available ? Number(gpu.clock_mhz.value) : null;
+    tel.gpuDriver = gpu.driver?.available ? gpu.driver.value : null;
+
+    tel.ramPct = Number(mem.percent?.value || 0);
+    tel.ramUsedMb = Number(mem.used_mb?.value || 0);
+    tel.ramTotMb = Number(mem.total_mb?.value || 0);
+    tel.ramAvailMb = Number(mem.available_mb?.value || 0);
+    tel.ramCacheMb = mem.cached_mb?.available ? Number(mem.cached_mb.value) : null;
+    tel.ramSwapUsedMb = mem.swap_used_mb?.available ? Number(mem.swap_used_mb.value) : null;
+    tel.ramSwapTotMb = mem.swap_total_mb?.available ? Number(mem.swap_total_mb.value) : null;
+
+    tel.netDownBps = Number(net.down_bps?.value || 0);
+    tel.netUpBps = Number(net.up_bps?.value || 0);
+    tel.netTotalDown = Number(net.total_down_bytes?.value || 0);
+    tel.netTotalUp = Number(net.total_up_bytes?.value || 0);
+    tel.netIfaces = Array.isArray(net.interfaces?.value) ? net.interfaces.value : [];
+    tel.netTcp = net.tcp_connections?.available ? net.tcp_connections.value : null;
+    tel.rxHistory.push(tel.netDownBps); tel.rxHistory.shift();
+    tel.txHistory.push(tel.netUpBps); tel.txHistory.shift();
+
+    tel.volumes = Array.isArray(sto.volumes?.value) ? sto.volumes.value : [];
+    tel.diskReadBps = Number(sto.read_bps?.value || 0);
+    tel.diskWriteBps = Number(sto.write_bps?.value || 0);
+
+    tel.topProcs = Array.isArray(sys.top_ram) && tel.cpuPct < 5 ? sys.top_ram : (sys.top_cpu || []);
+    tel.procsTotal = sys.process_count?.available ? sys.process_count.value : (cpu.processes?.available ? cpu.processes.value : null);
+    tel.onBattery = Boolean(sys.on_battery?.value);
+    tel.batteryPct = sys.battery_pct?.available ? sys.battery_pct.value : null;
+    tel.osName = sys.os || "";
+
+    updateHudDom();
+  };
+
+  window.livelySystemInformation = function (jsonStr) {
+    if (tel.hasData) return; // Rich NOVA telemetry already active
+    try {
+      const d = typeof jsonStr === "string" ? JSON.parse(jsonStr) : jsonStr;
+      tel.hasData = true;
+      tel.cpuName = d.NameCpu || "CPU";
+      tel.cpuPct = Number(d.CurrentCpu || 0);
+      tel.gpuName = d.NameGpu || "GPU";
+      tel.ramPct = Number(d.CurrentMemory || 0);
+      tel.ramTotMb = Number(d.TotalMemory || 0);
+      tel.ramAvailMb = Number(d.MemoryAvailable || 0);
+      tel.ramUsedMb = Math.max(0, tel.ramTotMb - tel.ramAvailMb);
+      tel.netDownBps = Number(d.CurrentNetDown || 0);
+      tel.netUpBps = Number(d.CurrentNetUp || 0);
+      tel.onBattery = Boolean(d.Battery);
+      updateHudDom();
+    } catch (_) {}
+  };
+
+  window.livelyPropertyListener = function (name, val) {
+    if (Object.prototype.hasOwnProperty.call(props, name)) {
+      props[name] = val;
+      applyVisualSettings();
+    }
+  };
+
+  // Mouse parallax + interactive ripple
+  let mouseX = 0, mouseY = 0;
+  window.addEventListener("mousemove", (e) => {
+    mouseX = (e.clientX / Math.max(1, window.innerWidth)) * 2 - 1;
+    mouseY = -(e.clientY / Math.max(1, window.innerHeight)) * 2 + 1;
+  });
+  window.addEventListener("pointerdown", (e) => {
+    const nx = (e.clientX / Math.max(1, window.innerWidth)) * 2 - 1;
+    const ny = -(e.clientY / Math.max(1, window.innerHeight)) * 2 + 1;
+    spawnRipple(nx, ny);
+  });
+  window.addEventListener("resize", () => {
+    camera.aspect = window.innerWidth / Math.max(1, window.innerHeight);
+    camera.updateProjectionMatrix();
+    applyVisualSettings();
+  });
+
+  // ---------------------------------------------------------------------------
+  // 7. Main 3D Render Loop (Telemetry-Driven + FPS Limiter + Pause Safe)
+  // ---------------------------------------------------------------------------
+  let simTime = 0;
+  let lastFrameMs = performance.now();
+  let lastDprProfile = props.perfProfile;
+  const smooth = { cpuN: 0.15, ramN: 0.25, gpuN: 0.15, heatN: 0.15, netSpeed: 0.35 };
+  const lerpAR = (cur, target, atk, rel) => cur + (target - cur) * (target > cur ? atk : rel);
+
+  function renderLoop(nowMs) {
+    requestAnimationFrame(renderLoop);
+    if (window.__aurawallPaused) {
+      lastFrameMs = nowMs;
+      return;
+    }
+
+    const prof = activeProfile();
+    const minInterval = 1000 / prof.fps;
+    const elapsed = nowMs - lastFrameMs;
+    if (elapsed < minInterval * 0.92) return;
+    lastFrameMs = nowMs;
+
+    if (lastDprProfile !== (tel.onBattery ? 4 : props.perfProfile)) {
+      lastDprProfile = tel.onBattery ? 4 : props.perfProfile;
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, prof.dpr));
+      renderer.setSize(window.innerWidth, window.innerHeight, false);
+    }
+
+    const dt = Math.min(0.1, elapsed / 1000) * props.animSpeed;
+    tel.actualFps = Math.max(1, Math.min(60, Math.round(1000 / Math.max(16, elapsed))));
+    simTime += dt;
+
+    // Normalized drivers from real telemetry + attack/release exponential smoothing
+    const rawCpu = tel.cpuPct / 100.0;
+    const rawRam = tel.ramPct / 100.0;
+    const rawGpu = tel.gpuPct != null
+      ? tel.gpuPct / 100.0
+      : (tel.gpuVramTot ? (tel.gpuVramUsed || 0) / tel.gpuVramTot : rawCpu * 0.6);
+    const tempVal = tel.gpuTemp ?? tel.cpuTemp ?? 42;
+    const rawHeat = Math.max(0, Math.min(1, (tempVal - 35) / 50));
+    const rawNet = Math.min(6.0, 0.35 + Math.log10(1 + tel.netDownBps + tel.netUpBps) * 0.6);
+
+    smooth.cpuN = lerpAR(smooth.cpuN, rawCpu, 0.24, 0.08);
+    smooth.ramN = lerpAR(smooth.ramN, rawRam, 0.14, 0.08);
+    smooth.gpuN = lerpAR(smooth.gpuN, rawGpu, 0.22, 0.08);
+    smooth.heatN = lerpAR(smooth.heatN, rawHeat, 0.06, 0.04);
+    smooth.netSpeed = lerpAR(smooth.netSpeed, rawNet, 0.28, 0.10);
+
+    const cpuN = smooth.cpuN;
+    const ramN = smooth.ramN;
+    const gpuDriver = smooth.gpuN;
+    const heatN = smooth.heatN;
+    const netSpeed = smooth.netSpeed;
+
+    // Shader + lighting modulation
+    reactorShaderUniforms.uTime.value = simTime;
+    reactorShaderUniforms.uCpu.value = cpuN;
+    reactorShaderUniforms.uHeat.value = props.lightingMode === 3 ? heatN : heatN * 0.45;
+    keyLight.intensity = (props.lightingMode === 0 ? 1.4 : 2.2) + cpuN * 2.1;
+    warmLight.intensity = heatN * 2.2;
+
+    // Camera motion by CameraMode
+    const px = mouseX * 1.4 * props.cameraSensitivity;
+    const py = mouseY * 0.9 * props.cameraSensitivity;
+    if (props.cameraMode === 0) { // Floating
+      camera.position.x += (Math.sin(simTime * 0.35) * 1.4 + px - camera.position.x) * 0.05;
+      camera.position.y += (2.3 + Math.cos(simTime * 0.45) * 0.5 + py - camera.position.y) * 0.05;
+      camera.position.z += (11.2 - camera.position.z) * 0.05;
+    } else if (props.cameraMode === 1) { // Orbit
+      const ang = simTime * 0.22 + px * 0.4;
+      camera.position.set(Math.sin(ang) * 11.4, 2.8 + py, Math.cos(ang) * 11.4);
+    } else if (props.cameraMode === 2) { // Fixed Command
+      camera.position.set(px * 0.4, 2.4 + py * 0.3, 11.5);
+    } else { // First-Person Fly
+      camera.position.x = Math.sin(simTime * 0.28) * 3.8 + px;
+      camera.position.y = 1.6 + Math.sin(simTime * 0.55) * 0.8 + py;
+      camera.position.z = 8.8 + Math.cos(simTime * 0.3) * 2.2;
+    }
+    camera.lookAt(0, 0, 0);
+
+    // Animate ONLY currently visible 3D environment to save GPU cycles
+    if (props.environment === 0) {
+      const e = reactorEnv;
+      e.coreMesh.rotation.y += dt * (0.4 + cpuN * 1.6);
+      e.coreMesh.scale.setScalar(0.95 + cpuN * 0.22);
+      e.ring1.rotation.x += dt * (0.6 + cpuN * 1.8);
+      e.ring1.rotation.y += dt * 0.4;
+      e.ring2.rotation.y -= dt * (0.5 + gpuDriver * 1.5);
+      e.ring2.rotation.z += dt * 0.35;
+      e.ring3.rotation.z -= dt * 0.3;
+      e.liquid.scale.y = Math.max(0.06, ramN);
+      e.liquid.position.y = -1.5 + e.liquid.scale.y * 1.5;
+      e.rotor.rotation.z -= dt * (1.5 + gpuDriver * 8.0 + heatN * 3.0);
+      e.coreBars.forEach((bar, idx) => {
+        const cv = (tel.perCore[idx % Math.max(1, tel.perCore.length)] ?? tel.cpuPct) / 100.0;
+        const h = 0.35 + cv * 2.4;
+        bar.scale.y = h;
+        bar.position.y = -1.2 + h * 0.5;
+      });
+    } else if (props.environment === 1) {
+      const e = cyberEnv;
+      e.towers.forEach((t, i) => {
+        const pulse = 1.0 + Math.sin(simTime * (1 + cpuN * 3) + t.userData.phase) * 0.14 * (0.2 + cpuN);
+        t.scale.y = t.userData.baseH * pulse;
+        t.position.y = -4.0 + t.scale.y * 0.5;
+      });
+      e.streams.forEach((s) => {
+        s.position.x += s.userData.dir * s.userData.speed * netSpeed * dt * 0.6;
+        if (s.position.x > 11) s.position.x = -11;
+        if (s.position.x < -11) s.position.x = 11;
+      });
+    } else if (props.environment === 2) {
+      const e = spaceEnv;
+      e.planet.rotation.y += dt * (0.2 + cpuN * 0.5);
+      e.radar.rotation.z -= dt * (0.8 + gpuDriver * 2.0);
+      e.eqRing.rotation.z += dt * 0.25;
+      e.sats.forEach((s, idx) => {
+        const a = simTime * (0.4 + idx * 0.15 + cpuN * 0.5) + s.userData.offset;
+        s.position.set(
+          Math.cos(a) * s.userData.radius,
+          Math.sin(a * 1.4) * s.userData.tilt * 2.2,
+          Math.sin(a) * s.userData.radius
+        );
+        s.rotation.y += dt * 1.5;
+      });
+    } else if (props.environment === 3) {
+      const e = matrixEnv;
+      e.die.rotation.y += dt * (0.2 + cpuN * 0.8);
+      e.nodes.forEach((n, i) => {
+        const cv = tel.perCore.length ? (tel.perCore[i % tel.perCore.length] / 100.0) : cpuN;
+        const h = 0.25 + (0.4 + 0.6 * Math.sin(simTime * 2.2 + n.userData.phase) * 0.5) * (0.4 + cv * 2.5);
+        n.scale.y = Math.max(0.2, h);
+        n.position.y = -2.2 + n.scale.y * 0.5;
+      });
+    } else if (props.environment === 4) {
+      const e = mechEnv;
+      const spd = 0.35 + cpuN * 2.2;
+      e.mainGear.rotation.z += dt * spd;
+      e.subA.rotation.z -= dt * spd * 1.6;
+      e.subB.rotation.z -= dt * spd * 1.33;
+      e.flywheel.rotation.y += dt * spd * 0.9;
+    } else if (props.environment === 5) {
+      const e = netEnv;
+      e.globe.rotation.y += dt * (0.25 + netSpeed * 0.2);
+      e.packets.forEach((pk) => {
+        pk.userData.t = (pk.userData.t + dt * 0.35 * netSpeed) % 1.0;
+        const va = e.dirs[pk.userData.a], vb = e.dirs[pk.userData.b];
+        pk.position.lerpVectors(va, vb, pk.userData.t);
+      });
+    } else if (props.environment === 6) {
+      const e = hwEnv;
+      e.g.rotation.y = Math.sin(simTime * 0.25) * 0.22 + mouseX * 0.15;
+      e.fanL.rotation.z -= dt * (2.5 + gpuDriver * 8.0);
+      e.fanR.rotation.z -= dt * (2.5 + gpuDriver * 8.0);
+      e.dimms.forEach((d, i) => {
+        const threshold = (i + 1) * 0.25;
+        const fill = Math.max(0.25, Math.min(1.0, ramN * 1.25));
+        d.scale.y = ramN >= threshold - 0.2 ? fill : 0.3;
+      });
+    } else if (props.environment === 7) {
+      const e = darkEnv;
+      e.halo.rotation.z += dt * (0.2 + cpuN * 0.8);
+      e.disk1.rotation.z -= dt * 0.3;
+      e.disk2.rotation.x += dt * 0.18;
+    }
+
+    // Weather / Particle system (budgeted by perfProfile * particleDensity)
+    const activeCount = Math.min(MAX_PARTICLES, Math.floor(prof.particles * props.particleDensity));
+    pGeo.setDrawRange(0, activeCount);
+    const posArr = pGeo.attributes.position.array;
+    const isRain = props.weatherEffect === 1;
+    const isSnow = props.weatherEffect === 3;
+    const isSparks = props.weatherEffect === 4;
+    for (let i = 0; i < activeCount; i++) {
+      const ix = i * 3;
+      if (isRain) {
+        posArr[ix + 1] -= dt * (11.0 + netSpeed * 2.0);
+        if (posArr[ix + 1] < -12) posArr[ix + 1] = 12;
+      } else if (isSnow) {
+        posArr[ix + 1] -= dt * 2.2;
+        posArr[ix] += Math.sin(simTime + i) * dt * 0.6;
+        if (posArr[ix + 1] < -12) posArr[ix + 1] = 12;
+      } else {
+        const boost = isSparks ? (1.6 + cpuN * 2.5) : (0.5 + cpuN * 1.4);
+        posArr[ix] += pVel[ix] * dt * boost;
+        posArr[ix + 1] += pVel[ix + 1] * dt * boost;
+        if (Math.abs(posArr[ix]) > 22) posArr[ix] *= -0.9;
+        if (Math.abs(posArr[ix + 1]) > 13) posArr[ix + 1] *= -0.9;
+      }
+    }
+    pGeo.attributes.position.needsUpdate = true;
+
+    // Static lightning flash on Lighting / Weather = 2
+    if (props.weatherEffect === 2 && Math.random() < (0.015 + cpuN * 0.04)) {
+      keyLight.intensity += 4.5;
+    }
+
+    // Interactive click ripples
+    for (let i = ripples.length - 1; i >= 0; i--) {
+      const r = ripples[i];
+      r.userData.age += dt;
+      const t = r.userData.age;
+      r.scale.setScalar(1 + t * 5.2);
+      r.material.opacity = Math.max(0, 0.9 - t * 1.1);
+      if (t > 0.85) {
+        scene.remove(r);
+        r.material.dispose();
+        ripples.splice(i, 1);
+      }
+    }
+
+    renderer.render(scene, camera);
+  }
+
+  applyVisualSettings();
+  requestAnimationFrame(renderLoop);
+})();
+</script>
+</body>
+</html>

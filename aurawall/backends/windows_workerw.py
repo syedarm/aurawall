@@ -24,17 +24,20 @@ SMTO_NORMAL = 0x0000
 GWL_STYLE = -16
 GWL_EXSTYLE = -20
 WS_CHILD = 0x40000000
+WS_CLIPSIBLINGS = 0x04000000
 WS_POPUP = 0x80000000
 WS_EX_TOOLWINDOW = 0x00000080
 WS_EX_NOACTIVATE = 0x08000000
 WS_EX_TRANSPARENT = 0x00000020
 SW_SHOW = 5
+SW_SHOWNA = 8
 HWND_BOTTOM = 1
 SWP_NOSIZE = 0x0001
 SWP_NOMOVE = 0x0002
 SWP_NOZORDER = 0x0004
 SWP_NOACTIVATE = 0x0010
 SWP_FRAMECHANGED = 0x0020
+SWP_NOOWNERZORDER = 0x0200
 MONITOR_DEFAULTTONEAREST = 2
 DWMWA_CLOAKED = 14
 SPI_SETDESKWALLPAPER = 0x0014
@@ -65,76 +68,207 @@ class WindowsWorkerWEmbedder(DesktopEmbedder):
 
     def __init__(self) -> None:
         self._user32 = ctypes.windll.user32
+        self._configure_user32_signatures()
         try:
             self._dwmapi = ctypes.windll.dwmapi
         except OSError:
             self._dwmapi = None
         self._workerw: int | None = None
         self._progman: int | None = None
+        self._shell_parent: int | None = None
+        self._shell_hwnd: int | None = None
+        self._attached_children: list[int] = []
+        self._child_phys_rects: dict[int, tuple[int, int, int, int]] = {}
         self._last_mode: str = "Fallback"
+
+    def _configure_user32_signatures(self) -> None:
+        try:
+            func_ptr = getattr(ctypes, "_FuncPtr", None)
+            if func_ptr is not None and isinstance(getattr(self._user32, "SetWindowLongW", None), func_ptr):
+                self._user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+                self._user32.GetWindowLongW.restype = wintypes.LONG
+                self._user32.SetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int, wintypes.LONG]
+                self._user32.SetWindowLongW.restype = wintypes.LONG
+        except Exception:
+            pass
+
+    @staticmethod
+    def _to_long(value: int) -> int:
+        return ctypes.c_long(int(value)).value
+
+    def _has_defview(self, hwnd: int) -> bool:
+        return bool(hwnd and self._user32.FindWindowExW(hwnd, 0, "SHELLDLL_DefView", None))
+
+    def _probe_workerw(self, progman: int) -> tuple[int | None, int | None, int | None, str]:
+        """Locate the WorkerW or Progman surface strictly behind SHELLDLL_DefView icons."""
+        holder: dict[str, int | None] = {"workerw": None, "shell": None, "shell_parent": None}
+        enum_proc_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+        def enum_windows_proc(top_handle: int, _lparam: int) -> bool:
+            shell_view = self._user32.FindWindowExW(top_handle, 0, "SHELLDLL_DefView", None)
+            if not shell_view:
+                return True
+            holder["shell"] = shell_view
+            holder["shell_parent"] = top_handle
+            if top_handle != progman:
+                # Find the next top-level WorkerW behind the icon container (top_handle)
+                cursor = top_handle
+                seen: set[int] = {top_handle}
+                for _ in range(32):
+                    nxt = self._user32.FindWindowExW(0, cursor, "WorkerW", None)
+                    if not nxt or nxt in seen:
+                        break
+                    seen.add(nxt)
+                    if not self._has_defview(nxt):
+                        holder["workerw"] = nxt
+                        return False
+                    cursor = nxt
+            return False
+
+        self._user32.EnumWindows(enum_proc_type(enum_windows_proc), 0)
+
+        if holder["workerw"] and holder["shell_parent"]:
+            return holder["workerw"], holder["shell"], holder["shell_parent"], "WorkerW"
+
+        # Verify whether SHELLDLL_DefView lives directly inside Progman (Win11 24H2 or classic split)
+        shell_in_progman = self._user32.FindWindowExW(progman, 0, "SHELLDLL_DefView", None)
+        if shell_in_progman:
+            cursor = shell_in_progman
+            seen_child: set[int] = {shell_in_progman}
+            for _ in range(16):
+                child_workerw = self._user32.FindWindowExW(progman, cursor, "WorkerW", None)
+                if not child_workerw or child_workerw in seen_child:
+                    break
+                seen_child.add(child_workerw)
+                if not self._has_defview(child_workerw):
+                    return child_workerw, shell_in_progman, progman, "Progman-ChildWorkerW"
+                cursor = child_workerw
+            return progman, shell_in_progman, progman, "Progman-BehindShell"
+
+        return None, None, None, "Fallback"
 
     def _find_workerw(self) -> tuple[int | None, int | None]:
         progman = self._user32.FindWindowW("Progman", None)
         self._progman = progman or None
+        self._shell_parent = None
+        self._shell_hwnd = None
         if not progman:
             self._last_mode = "Fallback"
             return None, None
 
         result = ctypes.c_ulong(0)
-        # Try standard Win10/11 WorkerW spawn message; fallback to (0, 0) for older/custom configs
-        for wparam, lparam in ((0xD, 0x1), (0x0, 0x0)):
-            self._user32.SendMessageTimeoutW(
-                progman,
-                0x052C,
-                wparam,
-                lparam,
-                SMTO_NORMAL,
-                1000,
-                ctypes.byref(result),
-            )
-
-        holder: dict[str, int | None] = {"workerw": None, "shell": None}
-        enum_proc_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
-
-        def enum_windows_proc(top_handle: int, _lparam: int) -> bool:
-            shell_view = self._user32.FindWindowExW(top_handle, 0, "SHELLDLL_DefView", None)
-            if shell_view:
-                holder["shell"] = shell_view
-                workerw = self._user32.FindWindowExW(0, top_handle, "WorkerW", None)
-                if workerw:
-                    holder["workerw"] = workerw
-                    return False
-            return True
-
-        self._user32.EnumWindows(enum_proc_type(enum_windows_proc), 0)
-
-        if holder["workerw"]:
-            if not self._user32.IsWindowVisible(holder["workerw"]):
-                self._user32.ShowWindow(holder["workerw"], SW_SHOW)
-            self._last_mode = "WorkerW"
-            return holder["workerw"], holder["shell"]
-
-        shell_in_progman = holder["shell"] or self._user32.FindWindowExW(
-            progman, 0, "SHELLDLL_DefView", None
+        # First try modern Win10/11 split message (0xD, 0x1) alone; only try (0x0, 0x0) if needed
+        self._user32.SendMessageTimeoutW(
+            progman, 0x052C, 0xD, 0x1, SMTO_NORMAL, 1000, ctypes.byref(result)
         )
-        child_workerw = (
-            self._user32.FindWindowExW(progman, shell_in_progman, "WorkerW", None)
-            if shell_in_progman
-            else 0
-        ) or self._user32.FindWindowExW(progman, 0, "WorkerW", None)
+        parent, shell, shell_parent, mode = self._probe_workerw(progman)
 
-        if child_workerw:
-            if not self._user32.IsWindowVisible(child_workerw):
-                self._user32.ShowWindow(child_workerw, SW_SHOW)
-            self._last_mode = "Progman-ChildWorkerW"
-            return child_workerw, shell_in_progman
+        if mode not in ("WorkerW", "Progman-ChildWorkerW"):
+            self._user32.SendMessageTimeoutW(
+                progman, 0x052C, 0x0, 0x0, SMTO_NORMAL, 1000, ctypes.byref(result)
+            )
+            parent2, shell2, shell_parent2, mode2 = self._probe_workerw(progman)
+            if parent2 and (mode == "Fallback" or mode2 in ("WorkerW", "Progman-ChildWorkerW")):
+                parent, shell, shell_parent, mode = parent2, shell2, shell_parent2, mode2
 
-        if shell_in_progman:
-            self._last_mode = "Progman-BehindShell"
-            return progman, shell_in_progman
+        if parent:
+            if mode in ("WorkerW", "Progman-ChildWorkerW"):
+                if not self._user32.IsWindowVisible(parent):
+                    self._user32.ShowWindow(parent, SW_SHOWNA)
+                anchor = shell if mode == "Progman-ChildWorkerW" else shell_parent
+                if anchor:
+                    self._user32.SetWindowPos(
+                        parent,
+                        anchor,
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+                    )
+            self._shell_parent = shell_parent
+            self._shell_hwnd = shell
+            self._last_mode = mode
+            return parent, shell
 
         self._last_mode = "Fallback"
         return None, None
+
+    def _ensure_child_behind_icons(self, child_hwnd: int) -> None:
+        """Keep WorkerW / child wallpaper strictly behind SHELLDLL_DefView icons."""
+        if not child_hwnd or not self._workerw:
+            return
+        try:
+            style = self._user32.GetWindowLongW(child_hwnd, GWL_STYLE)
+            if style is not None:
+                fixed_style = (int(style) & ~WS_POPUP) | WS_CHILD | WS_CLIPSIBLINGS
+                if int(style) != fixed_style:
+                    self._user32.SetWindowLongW(child_hwnd, GWL_STYLE, self._to_long(fixed_style))
+
+            if self._workerw == self._progman and self._shell_hwnd:
+                self._user32.SetWindowPos(
+                    child_hwnd,
+                    self._shell_hwnd,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+                )
+            else:
+                self._user32.SetWindowPos(
+                    child_hwnd,
+                    HWND_BOTTOM,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+                )
+                anchor = self._shell_hwnd if self._last_mode == "Progman-ChildWorkerW" else self._shell_parent
+                if anchor and self._workerw:
+                    self._user32.SetWindowPos(
+                        self._workerw,
+                        anchor,
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+                    )
+        except Exception:
+            pass
+
+    def maintain_desktop_layer(self) -> None:
+        """Re-assert desktop Z-order and recover automatically if Explorer restarts."""
+        if self._attached_children and self._workerw and not self._user32.IsWindow(self._workerw):
+            new_parent, new_shell = self._find_workerw()
+            if new_parent:
+                self._workerw = new_parent
+                for child_hwnd in list(self._attached_children):
+                    if not self._user32.IsWindow(child_hwnd):
+                        continue
+                    self._user32.SetParent(child_hwnd, new_parent)
+                    phys = self._child_phys_rects.get(child_hwnd)
+                    if phys:
+                        px, py, pw, ph = phys
+                        pr = wintypes.RECT()
+                        if self._user32.GetWindowRect(new_parent, ctypes.byref(pr)):
+                            rx, ry = px - pr.left, py - pr.top
+                        else:
+                            rx, ry = px, py
+                        z_after = new_shell if (new_parent == self._progman and new_shell) else HWND_BOTTOM
+                        self._user32.SetWindowPos(
+                            child_hwnd,
+                            z_after,
+                            rx,
+                            ry,
+                            pw,
+                            ph,
+                            SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_NOOWNERZORDER,
+                        )
+        for child_hwnd in list(self._attached_children):
+            self._ensure_child_behind_icons(child_hwnd)
 
     def _get_physical_monitor_rect(
         self,
@@ -175,7 +309,7 @@ class WindowsWorkerWEmbedder(DesktopEmbedder):
         screen_name: str | None = None,
         mouse_interaction: bool = False,
     ) -> None:
-        from PySide6.QtCore import Qt
+        from PySide6.QtCore import Qt, QTimer
 
         flags = Qt.WindowType.FramelessWindowHint | Qt.WindowType.Tool
         if not mouse_interaction:
@@ -196,18 +330,20 @@ class WindowsWorkerWEmbedder(DesktopEmbedder):
         parent_hwnd, shell_hwnd = self._find_workerw()
         self._workerw = parent_hwnd
 
-        ex_style = self._user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+        ex_style = int(self._user32.GetWindowLongW(hwnd, GWL_EXSTYLE) or 0)
         new_ex = ex_style | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
         if not mouse_interaction:
             new_ex |= WS_EX_TRANSPARENT
         else:
             new_ex &= ~WS_EX_TRANSPARENT
-        self._user32.SetWindowLongW(hwnd, GWL_EXSTYLE, new_ex)
+        self._user32.SetWindowLongW(hwnd, GWL_EXSTYLE, self._to_long(new_ex))
 
         if parent_hwnd:
-            # Convert WS_POPUP -> WS_CHILD before SetParent so Windows embeds cleanly inside WorkerW
-            style = self._user32.GetWindowLongW(hwnd, GWL_STYLE)
-            self._user32.SetWindowLongW(hwnd, GWL_STYLE, (style & ~WS_POPUP) | WS_CHILD)
+            # Convert WS_POPUP -> WS_CHILD | WS_CLIPSIBLINGS before SetParent so icons never get clipped over
+            style = int(self._user32.GetWindowLongW(hwnd, GWL_STYLE) or 0)
+            self._user32.SetWindowLongW(
+                hwnd, GWL_STYLE, self._to_long((style & ~WS_POPUP) | WS_CHILD | WS_CLIPSIBLINGS)
+            )
             self._user32.SetParent(hwnd, parent_hwnd)
 
             parent_rect = wintypes.RECT()
@@ -221,9 +357,21 @@ class WindowsWorkerWEmbedder(DesktopEmbedder):
                 rel_y = phys_y - virt_y
 
             window.show()
-            z_after = shell_hwnd if (parent_hwnd == self._progman and shell_hwnd) else 0
-            swp_flags = SWP_NOACTIVATE | SWP_FRAMECHANGED | (0 if z_after else SWP_NOZORDER)
-            self._user32.SetWindowPos(hwnd, z_after, rel_x, rel_y, phys_w, phys_h, swp_flags)
+            z_after = shell_hwnd if (parent_hwnd == self._progman and shell_hwnd) else HWND_BOTTOM
+            self._user32.SetWindowPos(
+                hwnd,
+                z_after,
+                rel_x,
+                rel_y,
+                phys_w,
+                phys_h,
+                SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_NOOWNERZORDER,
+            )
+            if hwnd not in self._attached_children:
+                self._attached_children.append(hwnd)
+            self._child_phys_rects[hwnd] = (phys_x, phys_y, phys_w, phys_h)
+            self._ensure_child_behind_icons(hwnd)
+            QTimer.singleShot(150, lambda h=hwnd: self._ensure_child_behind_icons(h))
             logger.info("Attached wallpaper HWND=%s to %s (%s)", hwnd, parent_hwnd, self._last_mode)
         else:
             window.show()
@@ -242,8 +390,13 @@ class WindowsWorkerWEmbedder(DesktopEmbedder):
         try:
             window.hide()
             hwnd = int(window.winId())
-            style = self._user32.GetWindowLongW(hwnd, GWL_STYLE)
-            self._user32.SetWindowLongW(hwnd, GWL_STYLE, (style & ~WS_CHILD) | WS_POPUP)
+            if hwnd in self._attached_children:
+                self._attached_children.remove(hwnd)
+            self._child_phys_rects.pop(hwnd, None)
+            style = int(self._user32.GetWindowLongW(hwnd, GWL_STYLE) or 0)
+            self._user32.SetWindowLongW(
+                hwnd, GWL_STYLE, self._to_long((style & ~WS_CHILD & ~WS_CLIPSIBLINGS) | WS_POPUP)
+            )
             self._user32.SetParent(hwnd, 0)
         except Exception:
             pass

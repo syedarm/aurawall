@@ -30,7 +30,7 @@ from aurawall.models import WallpaperItem, WallpaperType
 
 THUMB_W = 480
 THUMB_H = 270
-RENDERER_VERSION = "v3"
+RENDERER_VERSION = "v4"
 
 # Cap in-memory QPixmapCache at 128 MB
 QPixmapCache.setCacheLimit(131072)
@@ -239,6 +239,51 @@ def _draw_cyberpunk_rain_thumb(p: QPainter) -> None:
         p.drawLine(rx, ry, rx - 3, ry + 14)
 
 
+def _draw_nova_reactor_thumb(p: QPainter) -> None:
+    g = QLinearGradient(0, 0, THUMB_W, THUMB_H)
+    g.setColorAt(0.0, QColor("#040814"))
+    g.setColorAt(0.5, QColor("#0A152E"))
+    g.setColorAt(1.0, QColor("#130926"))
+    p.fillRect(0, 0, THUMB_W, THUMB_H, g)
+
+    cx, cy = THUMB_W // 2, THUMB_H // 2
+    # Radial energy halo
+    halo = QRadialGradient(cx, cy, 130)
+    halo.setColorAt(0.0, QColor(56, 189, 248, 220))
+    halo.setColorAt(0.35, QColor(168, 85, 247, 130))
+    halo.setColorAt(1.0, QColor(4, 8, 20, 0))
+    p.fillRect(0, 0, THUMB_W, THUMB_H, halo)
+
+    # Containment rings
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.setPen(QPen(QColor("#38BDF8"), 2.5))
+    p.drawEllipse(cx - 88, cy - 42, 176, 84)
+    p.setPen(QPen(QColor("#A855F7"), 2.0))
+    p.drawEllipse(cx - 62, cy - 78, 124, 156)
+    p.setPen(QPen(QColor(125, 211, 252, 140), 1.5))
+    p.drawEllipse(cx - 112, cy - 112, 224, 224)
+
+    # Plasma core
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor("#7DD3FC"))
+    p.drawEllipse(cx - 26, cy - 26, 52, 52)
+
+    # Side RAM glass tank & GPU core bars
+    p.setPen(QPen(QColor("#38BDF8"), 1.5))
+    p.setBrush(QColor(168, 85, 247, 160))
+    p.drawRoundedRect(46, 95, 22, 84, 5, 5)
+    p.setBrush(QColor(56, 189, 248, 180))
+    for i, bh in enumerate((38, 62, 50, 74)):
+        p.drawRoundedRect(382 + i * 14, 178 - bh, 8, bh, 3, 3)
+
+    # Corner holographic bracket accent
+    p.setPen(QPen(QColor(56, 189, 248, 180), 2))
+    p.drawLine(18, 18, 42, 18)
+    p.drawLine(18, 18, 18, 42)
+    p.drawLine(THUMB_W - 42, THUMB_H - 18, THUMB_W - 18, THUMB_H - 18)
+    p.drawLine(THUMB_W - 18, THUMB_H - 42, THUMB_W - 18, THUMB_H - 18)
+
+
 def _draw_generic_thumb(p: QPainter, item: WallpaperItem) -> None:
     palette_map = {
         WallpaperType.VIDEO: ("#171E30", "#2A1F42", "#38BDF8"),
@@ -351,6 +396,8 @@ def render_qimage_sync(item: WallpaperItem) -> QImage:
         _draw_solar_horizon_thumb(painter)
     elif item.id == "builtin:cyberpunk_rain":
         _draw_cyberpunk_rain_thumb(painter)
+    elif item.id == "builtin:nova_3d_reactor":
+        _draw_nova_reactor_thumb(painter)
     else:
         _draw_generic_thumb(painter, item)
 
