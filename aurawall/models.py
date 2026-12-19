@@ -24,7 +24,7 @@ class WallpaperType(str, Enum):
             if (path / "LivelyInfo.json").exists() or (path / "index.html").exists():
                 return cls.WEB
             return cls.UNKNOWN
-        if suffix in {".mp4", ".webm", ".mkv", ".avi", ".mov", ".m4v", ".wmv"}:
+        if suffix in {".mp4", ".webm", ".mkv", ".avi", ".mov", ".m4v", ".wmv", ".ts", ".flv", ".ogv", ".3gp", ".mpg", ".mpeg"}:
             return cls.VIDEO
         if suffix in {".gif", ".webp"}:
             return cls.GIF
@@ -192,7 +192,7 @@ class AppConfig:
     active_wallpapers: dict[str, str] = field(default_factory=dict)  # monitor_name or "__SPAN__" -> id
     monitor_layout: str = MonitorLayout.PER_DISPLAY.value
     scaling_mode: str = ScalingMode.FILL.value
-    volume: int = 0  # 0..100
+    volume: int = 40  # 0..100
     playback_speed: float = 1.0
     pause_on_fullscreen: bool = True
     pause_on_maximized: bool = False
@@ -231,7 +231,7 @@ class AppConfig:
             active_wallpapers=dict(data.get("active_wallpapers", {})),
             monitor_layout=str(data.get("monitor_layout", MonitorLayout.PER_DISPLAY.value)),
             scaling_mode=str(data.get("scaling_mode", ScalingMode.FILL.value)),
-            volume=int(data.get("volume", 0)),
+            volume=int(data.get("volume", 40)),
             playback_speed=float(data.get("playback_speed", 1.0)),
             pause_on_fullscreen=bool(data.get("pause_on_fullscreen", True)),
             pause_on_maximized=bool(data.get("pause_on_maximized", False)),

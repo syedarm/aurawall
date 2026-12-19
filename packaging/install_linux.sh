@@ -15,6 +15,7 @@ sudo apt-get update
 sudo apt-get install -y \
   python3 python3-venv python3-pip \
   x11-utils wmctrl ffmpeg libxss1 xprintidle \
+  libpulse0 pulseaudio-utils libasound2-plugins gstreamer1.0-libav gstreamer1.0-plugins-good \
   libxcb-cursor0 libgl1 libegl1 libxkbcommon-x11-0 libnss3 libdbus-1-3
 
 echo "[2/5] Copying AuraWall to $INSTALL_DIR..."

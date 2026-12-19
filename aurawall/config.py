@@ -27,6 +27,22 @@ def get_config_path() -> Path:
     return get_config_dir() / "config.json"
 
 
+def resolve_ffmpeg_exe() -> str | None:
+    """Return system ffmpeg or bundled imageio-ffmpeg static executable if installed."""
+    found = shutil.which("ffmpeg")
+    if found:
+        return found
+    try:
+        import imageio_ffmpeg
+
+        exe = imageio_ffmpeg.get_ffmpeg_exe()
+        if exe and Path(exe).exists():
+            return exe
+    except Exception:
+        pass
+    return None
+
+
 def get_imported_wallpapers_dir() -> Path:
     return get_config_dir() / "wallpapers"
 

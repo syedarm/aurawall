@@ -21,6 +21,7 @@ check_bin ffmpeg "ffmpeg"
 check_bin ffprobe "ffmpeg"
 check_bin glxinfo "mesa-utils"
 check_bin gst-inspect-1.0 "gstreamer1.0-tools"
+check_bin pactl "pulseaudio-utils"
 check_bin xprintidle "xprintidle"
 
 echo ""

@@ -28,6 +28,8 @@ class LinuxDesktopEmbedder(DesktopEmbedder):
         self._has_xprop = shutil.which("xprop") is not None
         self._has_wmctrl = shutil.which("wmctrl") is not None
         self._attached_xids: list[int] = []
+        self._icons_overlay = None
+        self._icons_xid: int | None = None
         self._x11 = self._load_x11()
         self._xfixes = self._load_xfixes()
 
@@ -197,11 +199,41 @@ class LinuxDesktopEmbedder(DesktopEmbedder):
                 dpy_p = ctypes.c_void_p(dpy)
                 for wid in list(self._attached_xids):
                     self._x11.XRaiseWindow(dpy_p, ctypes.c_ulong(wid))
+                # Always keep transparent XFCE ~/Desktop icons overlay strictly above wallpaper layer
+                if self._icons_xid is not None:
+                    self._x11.XRaiseWindow(dpy_p, ctypes.c_ulong(self._icons_xid))
                 self._x11.XFlush(dpy_p)
             finally:
                 self._x11.XCloseDisplay(ctypes.c_void_p(dpy))
         except Exception:
             pass
+
+    def _ensure_xfce_icons_overlay(self, fallback_geometry: "QRect") -> None:
+        """Show a clickable transparent ~/Desktop icon layer above live wallpaper on Kali/XFCE."""
+        if self.platform_info.session_type != "x11" or "xfce" not in self.platform_info.desktop_env.lower():
+            return
+        if self._icons_overlay is not None:
+            return
+        from PySide6.QtCore import Qt
+        from PySide6.QtGui import QGuiApplication
+        from aurawall.ui.linux_icons_overlay import LinuxDesktopIconsOverlay
+
+        primary = QGuiApplication.primaryScreen()
+        geo = primary.geometry() if primary is not None else fallback_geometry
+        overlay = LinuxDesktopIconsOverlay()
+        overlay.setWindowFlags(
+            Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.WindowStaysOnBottomHint
+            | Qt.WindowType.WindowDoesNotAcceptFocus
+        )
+        if hasattr(Qt.WidgetAttribute, "WA_X11NetWmWindowTypeDesktop"):
+            overlay.setAttribute(Qt.WidgetAttribute.WA_X11NetWmWindowTypeDesktop, True)
+        overlay.setGeometry(geo)
+        xid = int(overlay.winId())
+        self._apply_x11_desktop_hints(xid)
+        overlay.show()
+        self._icons_overlay = overlay
+        self._icons_xid = xid
 
     def attach(
         self,
@@ -237,6 +269,7 @@ class LinuxDesktopEmbedder(DesktopEmbedder):
             if not mouse_interaction:
                 self._apply_xfixes_passthrough(win_id)
             window.show()
+            self._ensure_xfce_icons_overlay(screen_geometry)
             QTimer.singleShot(120, lambda wid=win_id: (self._apply_x11_desktop_hints(wid), self.keep_desktop_layer_on_top_of_static_bg()))
         else:
             window.show()
@@ -250,6 +283,13 @@ class LinuxDesktopEmbedder(DesktopEmbedder):
         except Exception:
             pass
         window.close()
+        if not self._attached_xids and self._icons_overlay is not None:
+            try:
+                self._icons_overlay.close()
+            except Exception:
+                pass
+            self._icons_overlay = None
+            self._icons_xid = None
 
     def _active_x11_wm_state(self) -> str:
         if self.platform_info.session_type != "x11" or not self._has_xprop:
@@ -295,8 +335,7 @@ class LinuxDesktopEmbedder(DesktopEmbedder):
             if "xfce" in de.lower():
                 return (
                     f"Linux X11 ({de}) desktop-layer integration active "
-                    "(XFCE xfdesktop paints static background and icons onto one opaque window; "
-                    "live animated layers sit above xfdesktop while native static images preserve icons)."
+                    "with transparent ~/Desktop icons overlay above live wallpapers."
                 )
             return f"Linux X11 ({de}) desktop-layer integration active."
         if session == "wayland":

@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 from pathlib import Path
+import subprocess
 from typing import Any
 
-from PySide6.QtCore import Qt, QRect, QUrl
+from PySide6.QtCore import QObject, QRect, QRunnable, QThreadPool, Qt, QUrl, Signal
 from PySide6.QtGui import QColor, QMovie, QPainter, QPixmap
-from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
+from PySide6.QtMultimedia import QAudioOutput, QMediaDevices, QMediaPlayer
 from PySide6.QtMultimediaWidgets import QVideoWidget
 from PySide6.QtWidgets import QGraphicsBlurEffect, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
+from aurawall.config import get_config_dir, resolve_ffmpeg_exe
 from aurawall.models import (
     ScalingMode,
     VisualFilterSettings,
@@ -22,6 +25,83 @@ from aurawall.models import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def get_transcode_cache_path(path: Path) -> Path:
+    """Return deterministic H.264/AAC cache MP4 path for incompatible video codecs."""
+    try:
+        st = path.stat()
+        key_raw = f"{path.resolve()}|{st.st_size}|{st.st_mtime_ns}"
+    except OSError:
+        key_raw = str(path)
+    digest = hashlib.sha256(key_raw.encode("utf-8", errors="ignore")).hexdigest()[:16]
+    cache_dir = get_config_dir() / "cache" / "transcoded"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    return cache_dir / f"{digest}.mp4"
+
+
+class _TranscodeSignals(QObject):
+    finished = Signal(str)
+    failed = Signal(str)
+
+
+class _VideoTranscodeTask(QRunnable):
+    def __init__(self, ffmpeg_exe: str, src: Path, dst: Path) -> None:
+        super().__init__()
+        self.ffmpeg_exe = ffmpeg_exe
+        self.src = src
+        self.dst = dst
+        self.signals = _TranscodeSignals()
+
+    def run(self) -> None:
+        tmp = self.dst.with_suffix(".tmp.mp4")
+        try:
+            flags = subprocess.CREATE_NO_WINDOW if hasattr(subprocess, "CREATE_NO_WINDOW") else 0
+            cmd = [
+                self.ffmpeg_exe,
+                "-y",
+                "-i",
+                str(self.src),
+                "-map",
+                "0:v:0",
+                "-map",
+                "0:a:0?",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-crf",
+                "19",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "160k",
+                "-movflags",
+                "+faststart",
+                str(tmp),
+            ]
+            res = subprocess.run(
+                cmd,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                text=True,
+                timeout=120,
+                creationflags=flags,
+            )
+            if res.returncode == 0 and tmp.exists() and tmp.stat().st_size > 1024:
+                tmp.replace(self.dst)
+                self.signals.finished.emit(str(self.dst))
+            else:
+                if tmp.exists():
+                    tmp.unlink(missing_ok=True)
+                err = (res.stderr or "ffmpeg failed").strip().splitlines()[-1:] or ["ffmpeg failed"]
+                self.signals.failed.emit(err[0])
+        except Exception as exc:
+            if tmp.exists():
+                tmp.unlink(missing_ok=True)
+            self.signals.failed.emit(str(exc))
 
 
 def detect_video_codec_hint(path: Path) -> str:
@@ -141,6 +221,8 @@ class WallpaperWindow(QWidget):
         self._web_loaded = False
         self._web_video_mode = False
         self._tried_web_video_fallback = False
+        self._tried_transcode = False
+        self._closed = False
 
         self._player: QMediaPlayer | None = None
         self._audio: QAudioOutput | None = None
@@ -148,6 +230,8 @@ class WallpaperWindow(QWidget):
         self._movie: QMovie | None = None
         self._cover_widget: _CoverMediaWidget | None = None
         self._webview = None
+        self._status_label: QLabel | None = None
+        self._transcode_task: _VideoTranscodeTask | None = None
 
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, False)
         self.setStyleSheet("background-color: #000000;")
@@ -160,12 +244,21 @@ class WallpaperWindow(QWidget):
         self._init_renderer()
         self.set_visual_filters(self._filters)
 
-    def _show_error_label(self, message: str) -> None:
+    def _show_error_label(self, message: str, is_info: bool = False) -> None:
+        self._clear_status_label()
         label = QLabel(message, self)
         label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         label.setWordWrap(True)
-        label.setStyleSheet("color: #ff8a9b; background-color: #0f111a; font-size: 15px; padding: 24px;")
+        color = "#38BDF8" if is_info else "#ff8a9b"
+        label.setStyleSheet(f"color: {color}; background-color: #0f111a; font-size: 15px; padding: 24px;")
+        self._status_label = label
         self._layout.addWidget(label)
+
+    def _clear_status_label(self) -> None:
+        if self._status_label is not None:
+            self._layout.removeWidget(self._status_label)
+            self._status_label.deleteLater()
+            self._status_label = None
 
     @staticmethod
     def _qt_aspect_mode(scaling: ScalingMode) -> Qt.AspectRatioMode:
@@ -200,16 +293,34 @@ class WallpaperWindow(QWidget):
         settings.setAttribute(QWebEngineSettings.WebAttribute.PlaybackRequiresUserGesture, False)
         settings.setAttribute(QWebEngineSettings.WebAttribute.ShowScrollBars, False)
         view.setContextMenuPolicy(Qt.ContextMenuPolicy.NoContextMenu)
-        view.page().setAudioMuted(self._volume == 0)
+        view.page().setAudioMuted(self._paused or self._volume == 0)
         return view
 
+    def _apply_qt_audio_state(self) -> None:
+        if self._audio is None:
+            return
+        muted = self._paused or self._volume == 0
+        try:
+            dev = QMediaDevices.defaultAudioOutput()
+            if not dev.isNull():
+                self._audio.setDevice(dev)
+        except Exception:
+            pass
+        self._audio.setMuted(muted)
+        self._audio.setVolume(max(0.0, min(1.0, self._volume / 100.0)))
+
     def _start_qt_video_player(self, path: Path) -> None:
+        self._clear_status_label()
         self._video_widget = QVideoWidget(self)
         self._video_widget.setAspectRatioMode(self._qt_aspect_mode(self._scaling))
         self._layout.addWidget(self._video_widget)
 
-        self._audio = QAudioOutput(self)
-        self._audio.setVolume(max(0.0, min(1.0, self._volume / 100.0)))
+        try:
+            default_dev = QMediaDevices.defaultAudioOutput()
+            self._audio = QAudioOutput(default_dev, self) if not default_dev.isNull() else QAudioOutput(self)
+        except Exception:
+            self._audio = QAudioOutput(self)
+        self._apply_qt_audio_state()
 
         self._player = QMediaPlayer(self)
         self._player.setAudioOutput(self._audio)
@@ -222,14 +333,51 @@ class WallpaperWindow(QWidget):
         if not self._paused:
             self._player.play()
 
+    def _start_ffmpeg_transcode(self, src: Path, dst: Path) -> bool:
+        ffmpeg_exe = resolve_ffmpeg_exe()
+        if not ffmpeg_exe or self._tried_transcode:
+            return False
+        self._tried_transcode = True
+        self._show_error_label(
+            f"Optimizing {src.name} for smooth desktop playback & audio (one-time cache)...",
+            is_info=True,
+        )
+        task = _VideoTranscodeTask(ffmpeg_exe, src, dst)
+        task.setAutoDelete(False)
+        task.signals.finished.connect(self._on_transcode_finished)
+        task.signals.failed.connect(self._on_transcode_failed)
+        self._transcode_task = task
+        QThreadPool.globalInstance().start(task)
+        return True
+
+    def _on_transcode_finished(self, cached_path_str: str) -> None:
+        self._transcode_task = None
+        if self._closed:
+            return
+        logger.info("Transcoded compatible MP4 ready: %s", cached_path_str)
+        self._start_qt_video_player(Path(cached_path_str))
+
+    def _on_transcode_failed(self, err: str) -> None:
+        self._transcode_task = None
+        if self._closed:
+            return
+        path = Path(self.item.path)
+        logger.warning("FFmpeg transcode failed for %s: %s", path.name, err)
+        if HAS_WEBENGINE and not self._tried_web_video_fallback:
+            self._tried_web_video_fallback = True
+            self._start_web_video_player(path)
+            return
+        self._show_error_label(f"Video playback error for {path.name}:\n{err}")
+
     def _start_web_video_player(self, path: Path) -> None:
-        """Render AV1 / WebM / MP4 video via Chromium's built-in libdav1d/VP9 HTML5 <video> stage."""
+        """Render WebM/VP9/AV1 video via Chromium HTML5 <video> stage."""
         if not HAS_WEBENGINE:
             self._show_error_label(
-                f"Cannot decode video codec in {path.name}: QtWebEngine (AV1/VP9 fallback) is not installed."
+                f"Cannot decode video codec in {path.name}: QtWebEngine is not installed."
             )
             return
 
+        self._clear_status_label()
         self._web_video_mode = True
         self._web_loaded = False
         self._webview = self._create_configured_webview(is_local=True)
@@ -259,7 +407,10 @@ v.addEventListener('error', () => {{
   document.title = '__NOVA_VIDEO_ERR__:' + code;
 }});
 if (!{("true" if self._paused else "false")}) {{
-  v.play().catch(() => {{}});
+  v.play().catch(() => {{
+    v.muted = true;
+    v.play().catch(() => {{}});
+  }});
 }} else {{
   v.pause();
 }}
@@ -270,29 +421,41 @@ if (!{("true" if self._paused else "false")}) {{
     def _on_web_video_title_changed(self, title: str) -> None:
         if not title.startswith("__NOVA_VIDEO_ERR__:"):
             return
-        codec = detect_video_codec_hint(Path(self.item.path)) or "unknown"
+        path = Path(self.item.path)
         if self._webview is not None:
             self._webview.hide()
-        hint = (
-            "H.265/HEVC is patent-restricted in bundled codecs (re-encode to H.264/AV1 or install system GStreamer plugins)."
-            if codec == "hevc"
-            else f"Codec '{codec}' could not be decoded on this system."
+        self._web_video_mode = False
+        if self._start_ffmpeg_transcode(path, get_transcode_cache_path(path)):
+            return
+        codec = detect_video_codec_hint(path) or "unknown"
+        self._show_error_label(
+            f"Video playback error for {path.name}:\nCodec '{codec}' could not be decoded and ffmpeg is unavailable."
         )
-        self._show_error_label(f"Video playback error for {Path(self.item.path).name}:\n{hint}")
 
     def _init_renderer(self) -> None:
         wtype = self.item.wallpaper_type
         path = Path(self.item.path)
 
         if wtype == WallpaperType.VIDEO:
+            cached = get_transcode_cache_path(path)
+            if cached.exists() and cached.stat().st_size > 1024:
+                self._tried_transcode = True
+                self._start_qt_video_player(cached)
+                return
+
             codec_hint = detect_video_codec_hint(path)
-            # Route AV1 MP4/WebM directly to WebEngine (libdav1d) since QtMultimedia omits AV1 by default
-            if codec_hint == "av1" and HAS_WEBENGINE and path.suffix.lower() in {".mp4", ".m4v", ".webm"}:
-                logger.info("Routing AV1 video %s via Chromium WebEngine video decoder.", path.name)
-                self._tried_web_video_fallback = True
-                self._start_web_video_player(path)
-            else:
-                self._start_qt_video_player(path)
+            needs_transcode = codec_hint in {"av1", "hevc"} or path.suffix.lower() in {
+                ".avi", ".flv", ".ts", ".3gp", ".mpg", ".mpeg"
+            }
+            if needs_transcode:
+                if self._start_ffmpeg_transcode(path, cached):
+                    return
+                if codec_hint == "av1" and HAS_WEBENGINE and path.suffix.lower() in {".mp4", ".m4v", ".webm"}:
+                    self._tried_web_video_fallback = True
+                    self._start_web_video_player(path)
+                    return
+
+            self._start_qt_video_player(path)
 
         elif wtype == WallpaperType.GIF:
             self._cover_widget = _CoverMediaWidget(scaling=self._scaling, parent=self)
@@ -337,6 +500,7 @@ if (!{("true" if self._paused else "false")}) {{
         self._web_loaded = True
         if not ok or self._webview is None:
             return
+        self._webview.page().setAudioMuted(self._paused or self._volume == 0)
         self._apply_web_filters()
         if not self._web_video_mode:
             for name, val in self._initial_properties.items():
@@ -352,23 +516,25 @@ if (!{("true" if self._paused else "false")}) {{
     def _on_media_error(self, _error, error_string: str) -> None:
         logger.warning("QMediaPlayer error for %s: %s", self.item.path, error_string)
         path = Path(self.item.path)
+        if self._player is not None:
+            self._player.stop()
+            self._player.setSource(QUrl())
+        if self._video_widget is not None:
+            self._video_widget.hide()
+
+        if self._start_ffmpeg_transcode(path, get_transcode_cache_path(path)):
+            return
+
         if (
             HAS_WEBENGINE
             and not self._tried_web_video_fallback
             and path.suffix.lower() in {".mp4", ".m4v", ".webm", ".mkv", ".mov", ".ogv"}
         ):
             self._tried_web_video_fallback = True
-            if self._player is not None:
-                self._player.stop()
-                self._player.setSource(QUrl())
-            if self._video_widget is not None:
-                self._video_widget.hide()
             logger.info("Falling back to WebEngine HTML5 <video> decoder for %s.", path.name)
             self._start_web_video_player(path)
             return
 
-        if self._video_widget is not None:
-            self._video_widget.hide()
         codec_hint = detect_video_codec_hint(path)
         extra = f"\nDetected codec hint: {codec_hint.upper()}." if codec_hint else ""
         self._show_error_label(f"Video playback error:\n{error_string}{extra}")
@@ -383,8 +549,7 @@ if (!{("true" if self._paused else "false")}) {{
 
     def set_volume(self, volume: int) -> None:
         self._volume = max(0, min(100, volume))
-        if self._audio is not None:
-            self._audio.setVolume(self._volume / 100.0)
+        self._apply_qt_audio_state()
         if self._webview is not None:
             self._webview.page().setAudioMuted(self._paused or self._volume == 0)
             if self._web_video_mode and self._web_loaded:
@@ -477,6 +642,7 @@ if (!{("true" if self._paused else "false")}) {{
         if self._paused == paused:
             return
         self._paused = paused
+        self._apply_qt_audio_state()
         if self._player is not None:
             if paused:
                 self._player.pause()
@@ -504,6 +670,8 @@ if (!{("true" if self._paused else "false")}) {{
                 page.setLifecycleState(state)
 
     def closeEvent(self, event) -> None:  # noqa: N802
+        self._closed = True
+        self._transcode_task = None
         if self._player is not None:
             self._player.stop()
             self._player.setSource(QUrl())

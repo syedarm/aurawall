@@ -172,8 +172,10 @@ def test_windows_workerw_zorder_preserves_icons_and_recovers() -> None:
     assert any(c.args[:2] == (9999, wall_workerw) for c in mock_u32.SetParent.call_args_list)
 
 
-def test_video_codec_hint_and_av1_webengine_routing(tmp_path: Path) -> None:
+def test_video_codec_hint_and_av1_webengine_routing(tmp_path: Path, monkeypatch) -> None:
     _ensure_app()
+    monkeypatch.setattr("aurawall.renderer.wallpaper_window.resolve_ffmpeg_exe", lambda: None)
+
     av1_file = tmp_path / "demo_av1.mp4"
     av1_file.write_bytes(b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00av01mp42")
     hevc_file = tmp_path / "demo_hevc.mp4"
@@ -199,6 +201,69 @@ def test_video_codec_hint_and_av1_webengine_routing(tmp_path: Path) -> None:
     win.set_volume(0)
     win.set_scaling(ScalingMode.FILL)
     win.close()
+
+
+def test_ffmpeg_bundled_audio_volume_and_linux_xfce_icons_overlay(tmp_path: Path, monkeypatch) -> None:
+    import subprocess
+    from aurawall.backends.linux_desktop import LinuxDesktopEmbedder
+    from aurawall.config import resolve_ffmpeg_exe
+    from aurawall.platform_utils import PlatformInfo
+    from aurawall.renderer.wallpaper_window import get_transcode_cache_path
+    from aurawall.ui.linux_icons_overlay import LinuxDesktopIconsOverlay, load_desktop_entries, parse_desktop_entry
+
+    _ensure_app()
+    assert AppConfig().volume == 40
+    ffmpeg_exe = resolve_ffmpeg_exe()
+    assert ffmpeg_exe is not None
+
+    # Create a short dummy video with audio and verify cached transcode + unmuted QAudioOutput
+    src_vid = tmp_path / "test_in.mkv"
+    subprocess.run(
+        [
+            ffmpeg_exe, "-y",
+            "-f", "lavfi", "-i", "color=c=blue:s=64x64:d=0.3:r=10",
+            "-f", "lavfi", "-i", "sine=frequency=440:duration=0.3",
+            "-c:v", "libx264", "-c:a", "aac", str(src_vid),
+        ],
+        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15,
+    )
+    item = WallpaperItem(id="test:vid", title="Test Vid", path=str(src_vid), wallpaper_type=WallpaperType.VIDEO)
+    win = WallpaperWindow(item, volume=55)
+    assert win._audio is not None
+    assert win._audio.isMuted() is False
+    assert round(win._audio.volume(), 2) == 0.55
+    win.set_volume(0)
+    assert win._audio.isMuted() is True
+    win.set_volume(70)
+    assert win._audio.isMuted() is False
+    win.close()
+
+    # Check Linux XFCE Desktop Icon parsing + overlay lifecycle
+    desk = tmp_path / "Desktop"
+    desk.mkdir()
+    launcher = desk / "Terminal.desktop"
+    launcher.write_text("[Desktop Entry]\nName=Kali Term\nIcon=utilities-terminal\nExec=qterminal\n", encoding="utf-8")
+    (desk / "notes.txt").write_text("hello", encoding="utf-8")
+    parsed = parse_desktop_entry(launcher)
+    assert parsed is not None and parsed.label == "Kali Term" and parsed.exec_cmd == "qterminal"
+    entries = load_desktop_entries(desk, include_special=True)
+    assert any(e.label == "Home" for e in entries)
+    assert any(e.label == "Kali Term" for e in entries)
+    assert any(e.label == "notes.txt" for e in entries)
+
+    overlay = LinuxDesktopIconsOverlay(desktop_dir=desk)
+    overlay.resize(1280, 720)
+    assert len(overlay._rects) == len(entries)
+    overlay.close()
+
+    monkeypatch.setattr("aurawall.backends.linux_desktop.LinuxDesktopEmbedder._load_x11", staticmethod(lambda: None))
+    kali = PlatformInfo("linux", "kali", "XFCE", "x11")
+    embedder = LinuxDesktopEmbedder(kali)
+    dummy = QWidget()
+    embedder.attach(dummy, QRect(0, 0, 1280, 720))
+    assert embedder._icons_overlay is not None
+    embedder.detach(dummy)
+    assert embedder._icons_overlay is None
 
 
 def test_nova_3d_reactor_discovery_thumbnail_and_live_scene() -> None:

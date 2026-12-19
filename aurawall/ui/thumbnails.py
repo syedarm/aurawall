@@ -25,7 +25,7 @@ from PySide6.QtGui import (
     QRadialGradient,
 )
 
-from aurawall.config import get_config_dir
+from aurawall.config import get_config_dir, resolve_ffmpeg_exe
 from aurawall.models import WallpaperItem, WallpaperType
 
 THUMB_W = 480
@@ -346,7 +346,7 @@ def render_qimage_sync(item: WallpaperItem) -> QImage:
             return img
 
     if item.wallpaper_type == WallpaperType.VIDEO and Path(item.path).exists():
-        ffmpeg = shutil.which("ffmpeg")
+        ffmpeg = resolve_ffmpeg_exe()
         if ffmpeg:
             try:
                 subprocess.run(
