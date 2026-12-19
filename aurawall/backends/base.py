@@ -1,0 +1,35 @@
+"""Abstract base class for OS-specific desktop wallpaper embedding."""
+
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from PySide6.QtCore import QRect
+    from PySide6.QtWidgets import QWidget
+
+
+class DesktopEmbedder(ABC):
+    """Embeds a Qt wallpaper window behind desktop icons."""
+
+    @abstractmethod
+    def attach(
+        self,
+        window: "QWidget",
+        screen_geometry: "QRect",
+        screen_name: str | None = None,
+    ) -> None:
+        """Attach and position the wallpaper window on the given monitor geometry."""
+
+    @abstractmethod
+    def detach(self, window: "QWidget") -> None:
+        """Detach and clean up any OS-specific window handles."""
+
+    def is_fullscreen_app_active(self) -> bool:
+        """Return True if a foreground app is currently fullscreen."""
+        return False
+
+    def capability_notes(self) -> str:
+        """Human-readable status/notes for the current backend."""
+        return ""

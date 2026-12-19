@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<style>
+  html, body { margin: 0; padding: 0; overflow: hidden; background: #070b14; width: 100%; height: 100%; }
+  canvas { display: block; width: 100%; height: 100%; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+let t = 0;
+
+function resize() {
+  canvas.width = window.innerWidth;
+  canvas.height = window.innerHeight;
+}
+window.addEventListener('resize', resize);
+resize();
+
+const ribbons = [
+  { color: 'rgba(0, 255, 198, 0.22)', amp: 90, freq: 0.0022, speed: 0.012, y: 0.42 },
+  { color: 'rgba(108, 92, 231, 0.26)', amp: 120, freq: 0.0017, speed: 0.009, y: 0.52 },
+  { color: 'rgba(0, 184, 255, 0.18)', amp: 70, freq: 0.0028, speed: 0.015, y: 0.62 }
+];
+
+function draw() {
+  if (window.__aurawallPaused) {
+    setTimeout(() => requestAnimationFrame(draw), 250);
+    return;
+  }
+  t += 1;
+  const g = ctx.createLinearGradient(0, 0, 0, canvas.height);
+  g.addColorStop(0, '#050814');
+  g.addColorStop(1, '#0d1428');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  for (const r of ribbons) {
+    ctx.beginPath();
+    const baseY = canvas.height * r.y;
+    ctx.moveTo(0, canvas.height);
+    for (let x = 0; x <= canvas.width; x += 16) {
+      const y = baseY + Math.sin(x * r.freq + t * r.speed) * r.amp + Math.cos(x * r.freq * 0.5 - t * r.speed) * (r.amp * 0.4);
+      ctx.lineTo(x, y);
+    }
+    ctx.lineTo(canvas.width, canvas.height);
+    ctx.closePath();
+    ctx.fillStyle = r.color;
+    ctx.fill();
+  }
+  requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
+</script>
+</body>
+</html>

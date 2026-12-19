@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<style>
+  html, body { margin: 0; padding: 0; overflow: hidden; background: #0b0416; width: 100%; height: 100%; }
+  canvas { display: block; width: 100%; height: 100%; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+let offset = 0;
+
+function resize() {
+  canvas.width = window.innerWidth;
+  canvas.height = window.innerHeight;
+}
+window.addEventListener('resize', resize);
+resize();
+
+function draw() {
+  if (window.__aurawallPaused) {
+    setTimeout(() => requestAnimationFrame(draw), 250);
+    return;
+  }
+  offset = (offset + 0.025) % 1;
+  const w = canvas.width, h = canvas.height;
+  const horizon = h * 0.52;
+
+  const sky = ctx.createLinearGradient(0, 0, 0, horizon);
+  sky.addColorStop(0, '#070212');
+  sky.addColorStop(1, '#260b47');
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, w, horizon);
+
+  // Sun
+  const sunGrad = ctx.createLinearGradient(0, horizon - 120, 0, horizon);
+  sunGrad.addColorStop(0, '#ffbe0b');
+  sunGrad.addColorStop(1, '#ff006e');
+  ctx.fillStyle = sunGrad;
+  ctx.beginPath();
+  ctx.arc(w / 2, horizon, 120, Math.PI, 0);
+  ctx.fill();
+
+  // Ground
+  ctx.fillStyle = '#090314';
+  ctx.fillRect(0, horizon, w, h - horizon);
+
+  ctx.strokeStyle = 'rgba(0, 245, 212, 0.45)';
+  ctx.lineWidth = 1.2;
+
+  // Perspective vertical lines
+  for (let i = -16; i <= 16; i++) {
+    ctx.beginPath();
+    ctx.moveTo(w / 2 + i * 24, horizon);
+    ctx.lineTo(w / 2 + i * 180, h);
+    ctx.stroke();
+  }
+
+  // Moving horizontal lines
+  for (let i = 0; i < 18; i++) {
+    const p = (i + offset) / 18;
+    const y = horizon + Math.pow(p, 2.2) * (h - horizon);
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(w, y);
+    ctx.stroke();
+  }
+  requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
+</script>
+</body>
+</html>
