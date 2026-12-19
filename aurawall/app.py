@@ -11,6 +11,8 @@ if sys.platform.startswith("linux"):
     # Avoid QtWebEngine Chromium zygote/userns sandbox failures on Ubuntu 24.04+ and Kali
     os.environ.setdefault("QTWEBENGINE_DISABLE_SANDBOX", "1")
 
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor, QGuiApplication, QPalette
 from PySide6.QtWidgets import QApplication, QSystemTrayIcon
 
 from aurawall.backends import create_embedder
@@ -18,6 +20,7 @@ from aurawall.config import load_all_wallpapers, load_config, save_config
 from aurawall.platform_utils import detect_platform
 from aurawall.renderer.manager import WallpaperManager
 from aurawall.ui.main_window import MainWindow
+from aurawall.ui.theme import make_font
 from aurawall.ui.tray import AuraTrayIcon
 
 
@@ -64,8 +67,23 @@ def main(argv: list[str] | None = None) -> int:
         save_config(config)
         return 0
 
+    QGuiApplication.setHighDpiScaleFactorRoundingPolicy(
+        Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
+    )
     app = QApplication(sys.argv)
     app.setApplicationName("AuraWall")
+    app.setFont(make_font(9.5))
+    pal = app.palette()
+    pal.setColor(QPalette.ColorRole.Window, QColor("#121216"))
+    pal.setColor(QPalette.ColorRole.WindowText, QColor("#F4F4F8"))
+    pal.setColor(QPalette.ColorRole.Base, QColor("#141419"))
+    pal.setColor(QPalette.ColorRole.AlternateBase, QColor("#1E1E24"))
+    pal.setColor(QPalette.ColorRole.Text, QColor("#F4F4F8"))
+    pal.setColor(QPalette.ColorRole.Button, QColor("#1E1E24"))
+    pal.setColor(QPalette.ColorRole.ButtonText, QColor("#F4F4F8"))
+    pal.setColor(QPalette.ColorRole.Highlight, QColor("#38BDF8"))
+    pal.setColor(QPalette.ColorRole.HighlightedText, QColor("#09090B"))
+    app.setPalette(pal)
     tray_available = QSystemTrayIcon.isSystemTrayAvailable()
     app.setQuitOnLastWindowClosed(not tray_available)
 
@@ -125,6 +143,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.pause:
         manager.set_manual_pause(True)
+
+    window.library_page.update_active_markers(config.active_wallpapers)
+    window._sync_now_playing_identity()
 
     start_min = args.minimized or config.start_minimized
     if not start_min or not tray_available:

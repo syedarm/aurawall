@@ -5,7 +5,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(dirname "$SCRIPT_DIR")"
 PKG_NAME="aurawall"
-VERSION="1.0.0"
+VERSION="1.1.0"
 ARCH="all"
 BUILD_ROOT="$REPO_ROOT/dist/deb/${PKG_NAME}_${VERSION}_${ARCH}"
 
@@ -14,9 +14,11 @@ mkdir -p "$BUILD_ROOT/DEBIAN"
 mkdir -p "$BUILD_ROOT/opt/aurawall"
 mkdir -p "$BUILD_ROOT/usr/bin"
 mkdir -p "$BUILD_ROOT/usr/share/applications"
+mkdir -p "$BUILD_ROOT/usr/share/icons/hicolor/scalable/apps"
 
 cp -r "$REPO_ROOT/aurawall" "$BUILD_ROOT/opt/aurawall/"
 cp "$REPO_ROOT/main.py" "$REPO_ROOT/requirements.txt" "$BUILD_ROOT/opt/aurawall/"
+cp "$SCRIPT_DIR/aurawall.svg" "$BUILD_ROOT/usr/share/icons/hicolor/scalable/apps/aurawall.svg"
 
 cat > "$BUILD_ROOT/DEBIAN/control" <<EOF
 Package: $PKG_NAME
@@ -26,16 +28,10 @@ Priority: optional
 Architecture: $ARCH
 Depends: python3 (>= 3.10), python3-venv, python3-pip, x11-utils, wmctrl, ffmpeg, libxcb-cursor0, libgl1, libegl1, libxkbcommon-x11-0, libnss3, libdbus-1-3
 Maintainer: AuraWall <support@aurawall.local>
-Description: Cross-platform live wallpaper engine for Kali Linux, Ubuntu, and Linux Mint.
- Supports video (MP4/WebM/MKV), animated GIFs, and interactive HTML5/WebGL wallpapers.
+Description: Lively-compatible live wallpaper engine for Kali Linux, Ubuntu, and Linux Mint.
+ Supports video (MP4/WebM/MKV), animated GIFs, interactive HTML5/WebGL wallpapers,
+ LivelyProperties customization, audio spectrum, and multi-monitor layouts.
 EOF
-
-cat > "$BUILD_ROOT/DEBIAN/prerm" <<'EOF'
-#!/usr/bin/env bash
-set -e
-rm -rf /opt/aurawall/.venv
-EOF
-chmod 755 "$BUILD_ROOT/DEBIAN/prerm"
 
 cat > "$BUILD_ROOT/DEBIAN/postinst" <<'EOF'
 #!/usr/bin/env bash
@@ -48,6 +44,13 @@ fi
 EOF
 chmod 755 "$BUILD_ROOT/DEBIAN/postinst"
 
+cat > "$BUILD_ROOT/DEBIAN/prerm" <<'EOF'
+#!/usr/bin/env bash
+set -e
+rm -rf /opt/aurawall/.venv
+EOF
+chmod 755 "$BUILD_ROOT/DEBIAN/prerm"
+
 cat > "$BUILD_ROOT/usr/bin/aurawall" <<'EOF'
 #!/usr/bin/env bash
 exec /opt/aurawall/.venv/bin/python /opt/aurawall/main.py "$@"
@@ -57,8 +60,9 @@ chmod 755 "$BUILD_ROOT/usr/bin/aurawall"
 cat > "$BUILD_ROOT/usr/share/applications/aurawall.desktop" <<'EOF'
 [Desktop Entry]
 Name=AuraWall
-Comment=Cross-platform live wallpaper engine
+Comment=Lively-compatible live wallpaper engine for Linux
 Exec=/usr/bin/aurawall
+Icon=aurawall
 Terminal=false
 Type=Application
 Categories=Utility;DesktopSettings;

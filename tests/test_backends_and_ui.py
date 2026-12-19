@@ -45,7 +45,7 @@ def test_linux_embedder_kali_mint_ubuntu_notes_and_xprop(monkeypatch) -> None:
     assert "Ubuntu on Xorg" in wl_embedder.capability_notes()
 
 
-def test_linux_fullscreen_detection(monkeypatch) -> None:
+def test_linux_fullscreen_and_maximized_detection(monkeypatch) -> None:
     monkeypatch.setattr("aurawall.backends.linux_desktop.shutil.which", lambda tool: f"/usr/bin/{tool}")
     mint = PlatformInfo("linux", "linuxmint", "X-Cinnamon", "x11")
     embedder = LinuxDesktopEmbedder(mint)
@@ -53,10 +53,11 @@ def test_linux_fullscreen_detection(monkeypatch) -> None:
     def fake_check_output(cmd, **kwargs):
         if "_NET_ACTIVE_WINDOW" in cmd:
             return "_NET_ACTIVE_WINDOW(WINDOW): window id # 0x2400007\n"
-        return "_NET_WM_STATE(ATOM) = _NET_WM_STATE_FULLSCREEN\n"
+        return "_NET_WM_STATE(ATOM) = _NET_WM_STATE_FULLSCREEN, _NET_WM_STATE_MAXIMIZED_HORZ, _NET_WM_STATE_MAXIMIZED_VERT\n"
 
     monkeypatch.setattr("aurawall.backends.linux_desktop.subprocess.check_output", fake_check_output)
     assert embedder.is_fullscreen_app_active() is True
+    assert embedder.is_maximized_app_active() is True
 
 
 def test_windows_workerw_fallback_mode_and_notes() -> None:
@@ -81,13 +82,12 @@ def test_wallpaper_window_web_gif_and_controls(tmp_path: Path) -> None:
     win.set_paused(False)
     win.close()
 
-    # Unsupported file displays cleanly without crashing
     bad = WallpaperItem(id="x", title="Bad", path=str(tmp_path / "nope.xyz"), wallpaper_type=WallpaperType.UNKNOWN)
     bad_win = WallpaperWindow(bad)
     bad_win.close()
 
 
-def test_main_window_lifecycle(tmp_path: Path, monkeypatch) -> None:
+def test_fluent_main_window_shell_and_shortcuts(tmp_path: Path, monkeypatch) -> None:
     _ensure_app()
     monkeypatch.setattr("aurawall.ui.main_window.save_config", lambda cfg: tmp_path / "config.json")
     monkeypatch.setattr("aurawall.renderer.manager.save_config", lambda cfg: tmp_path / "config.json")
@@ -99,8 +99,30 @@ def test_main_window_lifecycle(tmp_path: Path, monkeypatch) -> None:
 
     with patch.object(WallpaperManager, "list_screens", return_value=[]):
         win = MainWindow(mgr, cfg, info)
-        assert len(win.library) >= 3
+        assert len(win.library) >= 4
+        assert win.stack.count() == 4
+
+        # Switch pages via NavigationRail
+        win._switch_page(1)
+        assert win.stack.currentIndex() == 1
+        win._switch_page(2)
+        assert win.stack.currentIndex() == 2
+        win._switch_page(3)
+        assert win.stack.currentIndex() == 3
+        win._switch_page(0)
+        assert win.stack.currentIndex() == 0
+
+        # Toggle pause updates NowPlayingBar
         win.toggle_pause()
         assert mgr.is_paused() is True
-        assert win.btn_pause.text() == "Resume"
+        assert win.now_playing._paused is True
+
+        # Open & close CustomizeDrawer
+        matrix = next(w for w in win.library if w.id == "builtin:matrix_rain")
+        win._open_customize(matrix)
+        assert win.customize_drawer.is_open() is True
+        win.customize_drawer.close_drawer()
+        assert win.customize_drawer.is_open() is False
+
+        mgr.shutdown()
         win.force_close()

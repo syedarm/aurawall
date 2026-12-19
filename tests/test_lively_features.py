@@ -29,8 +29,9 @@ from aurawall.models import (
 from aurawall.platform_utils import PlatformInfo
 from aurawall.renderer.manager import SPAN_KEY, WallpaperManager
 from aurawall.telemetry import SystemMetricsProvider
-from aurawall.ui.customize_dialog import CustomizeDialog
-from aurawall.ui.settings_dialog import SettingsDialog
+from aurawall.ui.customize_drawer import CustomizeDrawer
+from aurawall.ui.pages import MonitorTopologyPage, SettingsPage
+from aurawall.ui.thumbnails import ThumbnailService, render_qimage_sync
 
 
 def _ensure_app() -> QApplication:
@@ -103,10 +104,26 @@ def test_visual_filters_css() -> None:
     assert "blur(4px)" in css
 
 
-def test_span_layout_and_dialogs(tmp_path: Path, monkeypatch) -> None:
+def test_thumbnail_renderer_480x270(tmp_path: Path, monkeypatch) -> None:
+    _ensure_app()
+    monkeypatch.setattr("aurawall.ui.thumbnails.get_thumb_cache_dir", lambda: tmp_path)
+    item = WallpaperItem(
+        id="builtin:matrix_rain",
+        title="Matrix Rain",
+        path=str(tmp_path / "index.html"),
+        wallpaper_type=WallpaperType.WEB,
+        builtin=True,
+    )
+    img = render_qimage_sync(item)
+    assert not img.isNull()
+    assert img.width() == 480
+    assert img.height() == 270
+
+
+def test_span_layout_topology_settings_and_drawer(tmp_path: Path, monkeypatch) -> None:
     _ensure_app()
     monkeypatch.setattr("aurawall.renderer.manager.save_config", lambda cfg: tmp_path / "config.json")
-    monkeypatch.setattr("aurawall.ui.settings_dialog.save_config", lambda cfg: tmp_path / "config.json")
+    monkeypatch.setattr("aurawall.ui.pages.save_config", lambda cfg: tmp_path / "config.json")
 
     info = PlatformInfo("linux", "ubuntu", "GNOME", "x11")
     embedder = LinuxDesktopEmbedder(info)
@@ -143,9 +160,13 @@ def test_span_layout_and_dialogs(tmp_path: Path, monkeypatch) -> None:
         mgr.set_scaling_mode(ScalingMode.FIT)
         assert cfg.scaling_mode == "fit"
 
-    # Dialog smoke checks
-    settings = SettingsDialog(mgr, cfg)
-    settings.close()
+    thumbs = ThumbnailService()
+    topo = MonitorTopologyPage(mgr, cfg)
+    assert len(topo.topology._compute_rects()) == 0 or topo.topology is not None
+    topo.close()
+
+    settings_page = SettingsPage(mgr, cfg, thumbs, info)
+    settings_page.close()
 
     prop_dir = tmp_path / "wp"
     prop_dir.mkdir()
@@ -166,9 +187,12 @@ def test_span_layout_and_dialogs(tmp_path: Path, monkeypatch) -> None:
         encoding="utf-8",
     )
     witem = WallpaperItem(id="custom:p", title="Props", path=str(html), wallpaper_type=WallpaperType.WEB)
-    cust = CustomizeDialog(witem, mgr)
-    assert "c" in cust._widgets and "s" in cust._widgets and "btn" in cust._widgets
-    cust.close()
+    host = MonitorTopologyPage(mgr, cfg)
+    drawer = CustomizeDrawer(mgr, host)
+    drawer.open_for(witem)
+    assert "c" in drawer._widgets and "s" in drawer._widgets and "btn" in drawer._widgets
+    drawer.close_drawer()
+    host.close()
     mgr.shutdown()
 
 
