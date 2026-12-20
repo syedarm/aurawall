@@ -1,0 +1,693 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>PHANTOM BREACH — Red-Team Cyber Ops Wallpaper</title>
+<style>
+  :root {
+    --c1: #f43f5e;
+    --c2: #fb923c;
+    --c-hi: #ffe4e6;
+    --bg-panel: rgba(10, 4, 8, 0.88);
+    --glow: 1.0;
+    --bust-hue: 196deg;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: #030306;
+    color: #f8fafc;
+    font-family: "Consolas", "Cascadia Mono", "Segoe UI", monospace;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Background Reference Backdrop + Canvas Layers + 3D WebGL */
+  .bg-layer { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  #tactical-bg {
+    object-fit: cover; z-index: 0; opacity: 0.24;
+    filter: hue-rotate(var(--bust-hue)) saturate(1.15) contrast(1.15);
+    mask-image: radial-gradient(circle at 50% 48%, rgba(0,0,0,0.4) 0%, rgba(0,0,0,0.85) 65%, rgba(0,0,0,1) 100%);
+    -webkit-mask-image: radial-gradient(circle at 50% 48%, rgba(0,0,0,0.4) 0%, rgba(0,0,0,0.85) 65%, rgba(0,0,0,1) 100%);
+  }
+  #hex-canvas   { z-index: 1; opacity: 0.72; }
+  #radar-canvas { z-index: 2; mix-blend-mode: screen; }
+  #gl-orbits    { z-index: 4; mix-blend-mode: screen; }
+
+  /* Centered Masked Phantom Hacker Emblem cleanly vignette-blended */
+  #phantom-stage {
+    position: fixed; inset: 0; z-index: 3; pointer-events: none;
+    display: flex; align-items: center; justify-content: center;
+  }
+  #phantom-wrap {
+    position: relative;
+    width: min(56vh, 42vw); height: min(56vh, 42vw);
+    display: flex; align-items: center; justify-content: center;
+    transition: transform 0.14s ease-out;
+    filter: hue-rotate(var(--bust-hue)) saturate(1.22);
+  }
+  #phantom-img {
+    width: 100%; height: 100%; object-fit: contain; display: block;
+    mix-blend-mode: screen;
+    -webkit-mask-image: radial-gradient(circle, rgba(0,0,0,1) 50%, rgba(0,0,0,0) 76%);
+            mask-image: radial-gradient(circle, rgba(0,0,0,1) 50%, rgba(0,0,0,0) 76%);
+  }
+  /* Subtle Visor Eyes Pulse matching masked artwork center eyes (~44%/56%, ~38%) */
+  .p-eye {
+    position: absolute; top: 38.2%; width: 7.5%; height: 4.5%;
+    border-radius: 50%;
+    background: radial-gradient(circle, rgba(255,255,255,0.92) 0%, rgba(52,211,153,0.72) 55%, transparent 80%);
+    filter: blur(4px);
+    transform: translate(-50%, -50%);
+    animation: eyePulse 3.4s ease-in-out infinite;
+  }
+  @keyframes eyePulse {
+    0%, 100% { opacity: calc(0.24 * var(--glow)); transform: translate(-50%, -50%) scale(0.92); }
+    50%      { opacity: calc(0.75 * var(--glow)); transform: translate(-50%, -50%) scale(1.12); }
+  }
+
+  /* Center Title Banner under Emblem */
+  #center-title {
+    position: fixed; left: 50%; bottom: clamp(22px, 5.2vh, 52px);
+    transform: translateX(-50%); z-index: 6; text-align: center; pointer-events: none;
+  }
+  .title-main {
+    font-size: clamp(20px, 2.5vw, 38px); font-weight: 900; letter-spacing: 0.28em;
+    color: #fff; text-shadow: 0 0 18px var(--c1), 0 0 36px rgba(0,0,0,0.95);
+    padding-left: 0.28em;
+  }
+  .title-sub {
+    margin-top: 4px; font-size: clamp(9px, 0.82vw, 12px); letter-spacing: 0.34em;
+    color: var(--c1); font-weight: 700; text-transform: uppercase; padding-left: 0.34em;
+  }
+
+  /* Symmetrical Cyber Ops Peripheral HUD */
+  #hud {
+    position: fixed; inset: 0; z-index: 8; pointer-events: none;
+    display: grid;
+    grid-template-rows: auto 1fr auto;
+    padding: clamp(10px, 1.4vw, 22px);
+    gap: clamp(8px, 1vh, 14px);
+    transition: opacity 0.25s ease;
+  }
+  #hud.hidden { opacity: 0; }
+
+  .hud-top {
+    display: flex; justify-content: space-between; align-items: stretch; gap: 14px;
+  }
+  .hud-mid {
+    display: flex; justify-content: space-between; align-items: center; min-height: 0;
+  }
+  .hud-col {
+    display: flex; flex-direction: column; gap: clamp(8px, 1vw, 14px);
+    width: clamp(240px, 22vw, 340px);
+  }
+
+  .c-card {
+    position: relative;
+    background: var(--bg-panel);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-left: 3px solid var(--c1);
+    border-radius: 6px;
+    padding: clamp(8px, 0.85vw, 13px) clamp(10px, 1.05vw, 15px);
+    backdrop-filter: blur(10px);
+    box-shadow: 0 8px 26px rgba(0, 0, 0, 0.65), inset 0 0 18px rgba(0, 0, 0, 0.45);
+    overflow: hidden;
+  }
+  .c-card.right { border-left: 1px solid rgba(255, 255, 255, 0.08); border-right: 3px solid var(--c1); }
+  .c-card::after {
+    content: ""; position: absolute; inset: 0; pointer-events: none;
+    background: repeating-linear-gradient(0deg, rgba(255,255,255,0.025) 0 1px, transparent 1px 3px);
+  }
+
+  .c-hdr {
+    display: flex; justify-content: space-between; align-items: center;
+    font-size: clamp(9.5px, 0.78vw, 11.5px); font-weight: 800;
+    letter-spacing: 0.14em; color: var(--c1); text-transform: uppercase;
+    margin-bottom: 5px;
+  }
+  .c-tag {
+    font-size: 9.5px; padding: 1px 6px; border-radius: 3px;
+    border: 1px solid var(--c1); color: #fff; background: rgba(255,255,255,0.05);
+  }
+  .c-big {
+    font-size: clamp(18px, 1.7vw, 27px); font-weight: 800; color: #fff; line-height: 1.08;
+    text-shadow: 0 0 12px rgba(255,255,255,0.18);
+  }
+  .c-kv {
+    display: flex; justify-content: space-between; font-size: clamp(9.5px, 0.76vw, 11.5px);
+    color: #94a3b8; margin-top: 3px;
+  }
+  .c-kv b { color: #f1f5f9; font-weight: 700; }
+
+  .c-bar-bg {
+    height: 6px; border-radius: 3px; background: rgba(255,255,255,0.09);
+    overflow: hidden; margin-top: 5px;
+  }
+  .c-bar-fill {
+    height: 100%; background: linear-gradient(90deg, var(--c1), var(--c2));
+    transition: width 0.32s ease;
+  }
+  canvas.c-spark {
+    width: 100%; height: 28px; display: block; margin-top: 5px;
+    background: rgba(0, 0, 0, 0.42); border-radius: 3px;
+  }
+
+  .core-strip {
+    display: grid; gap: 3px; margin-top: 6px;
+  }
+  .core-bar-bg {
+    height: 18px; background: rgba(255,255,255,0.07); border-radius: 2px;
+    position: relative; overflow: hidden;
+  }
+  .core-bar-fill {
+    position: absolute; bottom: 0; left: 0; right: 0;
+    background: linear-gradient(180deg, var(--c-hi), var(--c1)); transition: height 0.28s ease;
+  }
+
+  .hud-foot {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 5px 14px; border-radius: 5px;
+    background: rgba(5, 5, 10, 0.82); border: 1px solid rgba(255, 255, 255, 0.08);
+    font-size: clamp(9.5px, 0.74vw, 11px); color: #94a3b8; letter-spacing: 0.08em;
+  }
+  .hud-foot b { color: #f8fafc; margin-left: 5px; }
+</style>
+</head>
+<body>
+
+<img id="tactical-bg" class="bg-layer" src="assets/tactical_bg.jpg" alt="Tactical Cyber HUD Backdrop" />
+<canvas id="hex-canvas" class="bg-layer"></canvas>
+<canvas id="radar-canvas" class="bg-layer"></canvas>
+
+<div id="phantom-stage">
+  <div id="phantom-wrap">
+    <img id="phantom-img" src="assets/phantom_bust.jpg" alt="PHANTOM BREACH Emblem" />
+    <div class="p-eye" style="left:43.8%;"></div>
+    <div class="p-eye" style="left:56.2%;animation-delay:0.25s;"></div>
+  </div>
+</div>
+
+<canvas id="gl-orbits" class="bg-layer"></canvas>
+
+<div id="center-title">
+  <div class="title-main" id="t-main">PHANTOM BREACH</div>
+  <div class="title-sub" id="t-sub">CYBER OPS // LIVE SYSTEM TELEMETRY</div>
+</div>
+
+<div id="hud">
+  <div class="hud-top">
+    <div class="c-card" style="min-width:270px;">
+      <div class="c-hdr"><span>// ROOT TERMINAL</span><span class="c-tag" id="op-mode">RED TEAM</span></div>
+      <div class="c-big" id="clk-time">00:00:00</div>
+      <div class="c-kv"><span id="clk-date">--</span><b id="sys-os">Detecting...</b></div>
+      <div class="c-kv"><span>Host / Uptime</span><b id="sys-host-up">--</b></div>
+    </div>
+
+    <div class="c-card right" style="min-width:270px;text-align:right;">
+      <div class="c-hdr" style="flex-direction:row-reverse;"><span>// DISPLAY & SENSOR</span><span class="c-tag" id="fps-badge">30 FPS</span></div>
+      <div class="c-kv"><span>Display Matrix</span><b id="disp-info">--</b></div>
+      <div class="c-kv"><span>Power Bus</span><b id="pwr-info">AC Connected</b></div>
+      <div class="c-kv"><span>Thermal Max</span><b id="temp-max">N/A</b></div>
+    </div>
+  </div>
+
+  <div class="hud-mid">
+    <div class="hud-col">
+      <div class="c-card">
+        <div class="c-hdr"><span>CPU KERNEL</span><span class="c-tag" id="cpu-badge">0%</span></div>
+        <div style="display:flex;justify-content:space-between;align-items:baseline;">
+          <div class="c-big" id="cpu-pct">0%</div>
+          <span style="font-size:12px;color:var(--c1);font-weight:700;" id="cpu-freq">-- MHz</span>
+        </div>
+        <div class="c-kv"><span id="cpu-name" style="overflow:hidden;text-overflow:ellipsis;max-width:72%;">CPU</span><b id="cpu-thr">-- thr</b></div>
+        <div class="core-strip" id="cpu-cores"></div>
+        <canvas class="c-spark" id="sp-cpu" width="240" height="28"></canvas>
+      </div>
+
+      <div class="c-card">
+        <div class="c-hdr"><span>GPU ACCELERATION</span><span class="c-tag" id="gpu-badge">N/A</span></div>
+        <div class="c-kv"><span id="gpu-name">GPU</span><b id="gpu-temp">Temp N/A</b></div>
+        <div class="c-kv"><span>VRAM Allocation</span><b id="gpu-vram">N/A</b></div>
+        <div class="c-bar-bg"><div class="c-bar-fill" id="gpu-bar" style="width:0%"></div></div>
+        <div class="c-kv"><span>Driver / Fan</span><b id="gpu-drv">N/A</b></div>
+      </div>
+
+      <div class="c-card">
+        <div class="c-hdr"><span>MEMORY ALLOC</span><span class="c-tag" id="ram-badge">0%</span></div>
+        <div style="display:flex;justify-content:space-between;align-items:baseline;">
+          <div class="c-big" id="ram-used">0 / 0 GB</div>
+          <span style="font-size:11px;color:#94a3b8;" id="ram-avail">-- free</span>
+        </div>
+        <div class="c-bar-bg"><div class="c-bar-fill" id="ram-bar" style="width:0%"></div></div>
+        <div class="c-kv"><span>Cached / Swap</span><b id="ram-cs">N/A</b></div>
+      </div>
+    </div>
+
+    <div class="hud-col">
+      <div class="c-card right">
+        <div class="c-hdr"><span>NET SOCKETS</span><span class="c-tag" id="net-iface">--</span></div>
+        <div style="display:flex;justify-content:space-between;align-items:baseline;">
+          <div><span style="font-size:9.5px;color:#94a3b8;">▼ RX</span><div class="c-big" id="net-rx" style="font-size:18px;">0 B/s</div></div>
+          <div style="text-align:right;"><span style="font-size:9.5px;color:#94a3b8;">▲ TX</span><div class="c-big" id="net-tx" style="font-size:18px;color:var(--c1);">0 B/s</div></div>
+        </div>
+        <canvas class="c-spark" id="sp-net" width="240" height="28"></canvas>
+        <div class="c-kv"><span id="net-tcp">TCP: N/A</span><b id="net-tot">RX: 0 GB</b></div>
+      </div>
+
+      <div class="c-card right">
+        <div class="c-hdr"><span>ACTIVE DAEMONS</span><span class="c-tag" id="proc-cnt">--</span></div>
+        <div id="proc-rows" style="display:flex;flex-direction:column;gap:3px;"></div>
+      </div>
+
+      <div class="c-card right">
+        <div class="c-hdr"><span>STORAGE VOLUMES</span><span class="c-tag" id="sto-io">I/O 0 B/s</span></div>
+        <div id="sto-rows" style="display:flex;flex-direction:column;gap:4px;"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="hud-foot">
+    <div>KERNEL <b id="f-kern">--</b></div>
+    <div>SESSION <b id="f-sess">--</b></div>
+    <div>PROCESSES <b id="f-procs">--</b></div>
+    <div>THEME <b id="f-theme">Crimson Red-Team</b></div>
+  </div>
+</div>
+
+<script src="three.min.js"></script>
+<script>
+(() => {
+  "use strict";
+
+  const THEMES = [
+    { name: "Crimson Red-Team", tag: "RED TEAM", c1: "#f43f5e", c2: "#fb923c", hi: "#ffe4e6", hue: "202deg", bg: "rgba(12,4,8,0.90)" },
+    { name: "Kali Cyber Cyan",  tag: "BLUE OPS", c1: "#06b6d4", c2: "#38bdf8", hi: "#cffafe", hue: "42deg",  bg: "rgba(4,10,16,0.90)" },
+    { name: "Kali Purple Ops",  tag: "PURPLE OPS", c1: "#a855f7", c2: "#ec4899", hi: "#f3e8ff", hue: "132deg", bg: "rgba(10,5,16,0.90)" },
+    { name: "Acid Bio Green",   tag: "BIO MATRIX", c1: "#22c55e", c2: "#4ade80", hi: "#dcfce7", hue: "0deg",   bg: "rgba(3,11,6,0.90)" },
+  ];
+
+  const PROFILES = [
+    { fps: 24, dpr: 0.85, cols: 38 },
+    { fps: 30, dpr: 1.00, cols: 56 },
+    { fps: 60, dpr: 1.50, cols: 88 },
+  ];
+
+  const props = {
+    themePreset: 0,
+    perfProfile: 1,
+    animSpeed: 1.0,
+    glowIntensity: 1.0,
+    particleDensity: 1.0,
+    enableHexRain: true,
+    enableRadar: true,
+    enableOrbits: true,
+    enableVisor: true,
+    showHud: true,
+  };
+
+  const tel = {
+    hasData: false,
+    cpuPct: 0, cpuName: "CPU", cpuFreq: null, cpuTemp: null, perCore: [], threads: null, uptimeSec: null,
+    gpuName: "GPU", gpuPct: null, gpuTemp: null, gpuVramU: null, gpuVramT: null, gpuDriver: null, gpuFan: null,
+    ramPct: 0, ramUsedMb: 0, ramTotMb: 0, ramAvailMb: 0, ramCache: null, ramSwapU: null, ramSwapT: null,
+    netRx: 0, netTx: 0, netTotRx: 0, netIfaces: [], netTcp: null,
+    volumes: [], diskR: 0, diskW: 0, topProcs: [], procCount: null,
+    osName: "", host: "", kern: "", sess: "", disp: "", onBat: false, batPct: null,
+    histCpu: new Array(32).fill(0), histNet: new Array(32).fill(0), fps: 30,
+  };
+
+  // Three.js 3D Threat Rings & Geodesic Halo surrounding center bust
+  const glCvs = document.getElementById("gl-orbits");
+  const renderer = new THREE.WebGLRenderer({ canvas: glCvs, alpha: true, antialias: true });
+  renderer.setClearColor(0x000000, 0);
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(45, window.innerWidth / Math.max(1, window.innerHeight), 0.1, 60);
+  camera.position.set(0, 0.35, 9.2);
+
+  const c1 = new THREE.Color(THEMES[0].c1);
+  const c2 = new THREE.Color(THEMES[0].c2);
+  const orbitGrp = new THREE.Group();
+  scene.add(orbitGrp);
+
+  const wireMat = new THREE.MeshBasicMaterial({ color: c1, wireframe: true, transparent: true, opacity: 0.16, blending: THREE.AdditiveBlending });
+  const ringMat1 = new THREE.MeshBasicMaterial({ color: c1, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending });
+  const ringMat2 = new THREE.MeshBasicMaterial({ color: c2, transparent: true, opacity: 0.45, blending: THREE.AdditiveBlending });
+
+  const sphereShell = new THREE.Mesh(new THREE.IcosahedronGeometry(2.55, 2), wireMat);
+  const r1 = new THREE.Mesh(new THREE.TorusGeometry(2.85, 0.024, 8, 96), ringMat1);
+  r1.rotation.set(1.18, 0.35, 0);
+  const r2 = new THREE.Mesh(new THREE.TorusGeometry(3.22, 0.02, 8, 96), ringMat2);
+  r2.rotation.set(-1.12, -0.45, 0.2);
+
+  const beacons = [];
+  const bGeo = new THREE.OctahedronGeometry(0.085, 0);
+  for (let i = 0; i < 8; i++) {
+    const bm = new THREE.Mesh(bGeo, ringMat1);
+    bm.userData = { r: 2.85 + (i % 2) * 0.37, a: (i / 8) * Math.PI * 2, spd: (i % 2 === 0 ? 0.45 : -0.35), tilt: (i % 2 === 0 ? 1.18 : -1.12) };
+    orbitGrp.add(bm);
+    beacons.push(bm);
+  }
+  orbitGrp.add(sphereShell, r1, r2);
+
+  const hexCvs = document.getElementById("hex-canvas");
+  const radarCvs = document.getElementById("radar-canvas");
+  let cols = [];
+
+  function initCols() {
+    const prof = PROFILES[props.perfProfile] || PROFILES[1];
+    const n = Math.floor(prof.cols * props.particleDensity);
+    cols = [];
+    for (let i = 0; i < n; i++) {
+      cols.push({
+        x: Math.random(),
+        y: Math.random(),
+        spd: 0.10 + Math.random() * 0.18,
+        txt: "0x" + Math.floor(Math.random() * 0xFFFF).toString(16).toUpperCase().padStart(4, "0"),
+        alpha: 0.2 + Math.random() * 0.55,
+      });
+    }
+  }
+
+  function resizeAll() {
+    const vw = window.innerWidth, vh = window.innerHeight;
+    const prof = PROFILES[props.perfProfile] || PROFILES[1];
+    const dpr = Math.min(window.devicePixelRatio || 1, prof.dpr);
+    [hexCvs, radarCvs].forEach((c) => {
+      c.width = Math.max(320, Math.floor(vw * dpr));
+      c.height = Math.max(180, Math.floor(vh * dpr));
+    });
+    renderer.setPixelRatio(dpr);
+    renderer.setSize(vw, vh, false);
+    camera.aspect = vw / Math.max(1, vh);
+    camera.updateProjectionMatrix();
+    initCols();
+  }
+
+  function applyTheme() {
+    const th = THEMES[props.themePreset] || THEMES[0];
+    document.documentElement.style.setProperty("--c1", th.c1);
+    document.documentElement.style.setProperty("--c2", th.c2);
+    document.documentElement.style.setProperty("--c-hi", th.hi);
+    document.documentElement.style.setProperty("--bg-panel", th.bg);
+    document.documentElement.style.setProperty("--bust-hue", th.hue);
+    document.documentElement.style.setProperty("--glow", String(props.glowIntensity));
+
+    document.getElementById("op-mode").textContent = th.tag;
+    document.getElementById("f-theme").textContent = th.name;
+    c1.set(th.c1); c2.set(th.c2);
+    wireMat.color.copy(c1);
+    ringMat1.color.copy(c1);
+    ringMat2.color.copy(c2);
+
+    document.getElementById("hud").classList.toggle("hidden", !props.showHud);
+    glCvs.style.display = props.enableOrbits ? "" : "none";
+    document.querySelectorAll(".p-eye").forEach((el) => {
+      el.style.display = props.enableVisor ? "" : "none";
+    });
+    updateHudDom();
+    resizeAll();
+  }
+
+  window.livelyPropertyListener = function (name, val) {
+    if (Object.prototype.hasOwnProperty.call(props, name)) {
+      props[name] = val;
+      applyTheme();
+    }
+  };
+
+  function fmtBps(v) {
+    if (v == null || isNaN(v)) return "N/A";
+    if (v < 1024) return `${Math.round(v)} B/s`;
+    if (v < 1048576) return `${(v / 1024).toFixed(1)} KB/s`;
+    return `${(v / 1048576).toFixed(1)} MB/s`;
+  }
+
+  function drawSpark(id, arr, hex) {
+    const c = document.getElementById(id);
+    if (!c) return;
+    const ctx = c.getContext("2d");
+    const w = c.width, h = c.height;
+    ctx.clearRect(0, 0, w, h);
+    ctx.beginPath();
+    arr.forEach((v, i) => {
+      const x = (i / Math.max(1, arr.length - 1)) * w;
+      const y = h - 3 - (Math.max(0, Math.min(100, v)) / 100) * (h - 6);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+    ctx.strokeStyle = hex; ctx.lineWidth = 1.7; ctx.stroke();
+    ctx.lineTo(w, h); ctx.lineTo(0, h); ctx.closePath();
+    ctx.fillStyle = hex + "36"; ctx.fill();
+  }
+
+  function updateClock() {
+    const d = new Date();
+    document.getElementById("clk-time").textContent = d.toLocaleTimeString([], { hour12: false });
+    document.getElementById("clk-date").textContent = d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" }).toUpperCase();
+  }
+  setInterval(updateClock, 1000); updateClock();
+
+  function updateHudDom() {
+    if (!tel.hasData) return;
+    const th = THEMES[props.themePreset] || THEMES[0];
+    document.getElementById("fps-badge").textContent = `${tel.fps} FPS`;
+    document.getElementById("disp-info").textContent = tel.disp || `${window.innerWidth}x${window.innerHeight}`;
+    document.getElementById("pwr-info").textContent = tel.onBat ? `Battery ${tel.batPct ?? ""}%` : "AC Connected";
+    const tMax = tel.gpuTemp ?? tel.cpuTemp;
+    document.getElementById("temp-max").textContent = tMax != null ? `${Math.round(tMax)}°C` : "N/A";
+    document.getElementById("sys-os").textContent = tel.osName || "OS";
+    if (tel.uptimeSec != null) {
+      const hh = Math.floor(tel.uptimeSec / 3600), mm = Math.floor((tel.uptimeSec % 3600) / 60);
+      document.getElementById("sys-host-up").textContent = `${tel.host || "host"} · ${hh}h ${mm}m`;
+    }
+
+    document.getElementById("cpu-pct").textContent = `${Math.round(tel.cpuPct)}%`;
+    document.getElementById("cpu-badge").textContent = tel.cpuPct > 80 ? "SURGE" : "ACTIVE";
+    document.getElementById("cpu-freq").textContent = tel.cpuFreq != null ? `${Math.round(tel.cpuFreq)} MHz` : "Clk N/A";
+    document.getElementById("cpu-name").textContent = tel.cpuName;
+    document.getElementById("cpu-thr").textContent = tel.threads != null ? `${tel.threads} thr` : "N/A";
+    const coresEl = document.getElementById("cpu-cores");
+    if (tel.perCore.length > 0) {
+      const cnt = Math.min(12, tel.perCore.length);
+      if (coresEl.children.length !== cnt) {
+        coresEl.innerHTML = "";
+        coresEl.style.gridTemplateColumns = `repeat(${cnt}, 1fr)`;
+        for (let i = 0; i < cnt; i++) {
+          coresEl.innerHTML += `<div class="core-bar-bg"><div class="core-bar-fill" style="height:10%"></div></div>`;
+        }
+      }
+      Array.from(coresEl.children).forEach((box, idx) => {
+        const f = box.firstElementChild;
+        if (f) f.style.height = `${Math.max(5, Math.min(100, tel.perCore[idx] || 0))}%`;
+      });
+    }
+    drawSpark("sp-cpu", tel.histCpu, th.c1);
+
+    document.getElementById("gpu-badge").textContent = tel.gpuPct != null ? `${Math.round(tel.gpuPct)}%` : "N/A";
+    document.getElementById("gpu-name").textContent = tel.gpuName;
+    document.getElementById("gpu-temp").textContent = tel.gpuTemp != null ? `${Math.round(tel.gpuTemp)}°C` : "Temp N/A";
+    document.getElementById("gpu-vram").textContent = (tel.gpuVramU != null && tel.gpuVramT) ? `${Math.round(tel.gpuVramU)} / ${Math.round(tel.gpuVramT)} MB` : "N/A";
+    document.getElementById("gpu-bar").style.width = (tel.gpuVramU != null && tel.gpuVramT) ? `${Math.min(100, tel.gpuVramU * 100 / tel.gpuVramT)}%` : "0%";
+    document.getElementById("gpu-drv").textContent = `${tel.gpuDriver || "N/A"} · ${tel.gpuFan != null ? Math.round(tel.gpuFan) + "%" : "N/A"}`;
+
+    document.getElementById("ram-badge").textContent = `${Math.round(tel.ramPct)}%`;
+    document.getElementById("ram-used").textContent = `${(tel.ramUsedMb / 1024).toFixed(1)} / ${(tel.ramTotMb / 1024).toFixed(1)} GB`;
+    document.getElementById("ram-avail").textContent = `${(tel.ramAvailMb / 1024).toFixed(1)}G free`;
+    document.getElementById("ram-bar").style.width = `${Math.min(100, tel.ramPct)}%`;
+    const cStr = tel.ramCache != null ? `${(tel.ramCache / 1024).toFixed(1)}G` : "N/A";
+    const sStr = (tel.ramSwapU != null && tel.ramSwapT) ? `${(tel.ramSwapU / 1024).toFixed(1)}/${(tel.ramSwapT / 1024).toFixed(1)}G` : "N/A";
+    document.getElementById("ram-cs").textContent = `${cStr} / ${sStr}`;
+
+    document.getElementById("net-iface").textContent = tel.netIfaces[0] || "OFFLINE";
+    document.getElementById("net-rx").textContent = fmtBps(tel.netRx);
+    document.getElementById("net-tx").textContent = fmtBps(tel.netTx);
+    document.getElementById("net-tcp").textContent = tel.netTcp != null ? `TCP: ${tel.netTcp} conn` : "TCP: N/A";
+    document.getElementById("net-tot").textContent = `RX: ${(tel.netTotRx / (1024 ** 3)).toFixed(2)} GB`;
+    drawSpark("sp-net", tel.histNet, th.c1);
+
+    document.getElementById("proc-cnt").textContent = tel.procCount != null ? `${tel.procCount}` : "--";
+    document.getElementById("proc-rows").innerHTML = tel.topProcs.slice(0, 5).map(p =>
+      `<div class="c-kv"><span style="overflow:hidden;text-overflow:ellipsis;max-width:68%;">${p.name}</span><b>${p.cpu_pct}% · ${Math.round(p.ram_mb)}M</b></div>`
+    ).join("") || `<div class="c-kv"><span>Processes</span><b>N/A</b></div>`;
+
+    document.getElementById("sto-io").textContent = `R ${fmtBps(tel.diskR)} · W ${fmtBps(tel.diskW)}`;
+    document.getElementById("sto-rows").innerHTML = tel.volumes.slice(0, 3).map(v => `
+      <div>
+        <div class="c-kv"><span>${v.mount} (${v.free_gb}G free)</span><b>${v.percent}%</b></div>
+        <div class="c-bar-bg" style="height:4px;margin-top:2px;"><div class="c-bar-fill" style="width:${Math.min(100, v.percent)}%"></div></div>
+      </div>
+    `).join("") || `<div class="c-kv"><span>Volumes</span><b>N/A</b></div>`;
+
+    document.getElementById("f-kern").textContent = tel.kern || "Kernel N/A";
+    document.getElementById("f-sess").textContent = tel.sess || "Active";
+    document.getElementById("f-procs").textContent = tel.procCount != null ? `${tel.procCount} Running` : "N/A";
+  }
+
+  window.novaTelemetryUpdate = function (snap) {
+    if (!snap || typeof snap !== "object") return;
+    tel.hasData = true;
+    const cpu = snap.cpu || {}, gpu = snap.gpu || {}, mem = snap.memory || {};
+    const net = snap.network || {}, sto = snap.storage || {}, sys = snap.system || {}, meta = snap.meta || {};
+
+    tel.cpuName = cpu.name || "CPU";
+    tel.cpuPct = Number(cpu.utilization?.value || 0);
+    tel.perCore = Array.isArray(cpu.per_core?.value) ? cpu.per_core.value : [];
+    tel.cpuFreq = cpu.frequency_mhz?.available ? cpu.frequency_mhz.value : null;
+    tel.cpuTemp = cpu.temperature_c?.available ? cpu.temperature_c.value : null;
+    tel.threads = cpu.threads?.available ? cpu.threads.value : null;
+    tel.uptimeSec = cpu.uptime_sec?.available ? cpu.uptime_sec.value : null;
+
+    tel.gpuName = gpu.name || "GPU";
+    tel.gpuPct = gpu.utilization?.available ? Number(gpu.utilization.value) : null;
+    tel.gpuTemp = gpu.temperature_c?.available ? Number(gpu.temperature_c.value) : null;
+    tel.gpuVramU = gpu.vram_used_mb?.available ? Number(gpu.vram_used_mb.value) : null;
+    tel.gpuVramT = gpu.vram_total_mb?.available ? Number(gpu.vram_total_mb.value) : null;
+    tel.gpuDriver = gpu.driver?.available ? gpu.driver.value : null;
+    tel.gpuFan = gpu.fan_pct?.available ? Number(gpu.fan_pct.value) : null;
+
+    tel.ramPct = Number(mem.percent?.value || 0);
+    tel.ramUsedMb = Number(mem.used_mb?.value || 0);
+    tel.ramTotMb = Number(mem.total_mb?.value || 0);
+    tel.ramAvailMb = Number(mem.available_mb?.value || 0);
+    tel.ramCache = mem.cached_mb?.available ? Number(mem.cached_mb.value) : null;
+    tel.ramSwapU = mem.swap_used_mb?.available ? Number(mem.swap_used_mb.value) : null;
+    tel.ramSwapT = mem.swap_total_mb?.available ? Number(mem.swap_total_mb.value) : null;
+
+    tel.netRx = Number(net.down_bps?.value || 0);
+    tel.netTx = Number(net.up_bps?.value || 0);
+    tel.netTotRx = Number(net.total_down_bytes?.value || 0);
+    tel.netIfaces = Array.isArray(net.interfaces?.value) ? net.interfaces.value : [];
+    tel.netTcp = net.tcp_connections?.available ? net.tcp_connections.value : null;
+
+    tel.volumes = Array.isArray(sto.volumes?.value) ? sto.volumes.value : [];
+    tel.diskR = Number(sto.read_bps?.value || 0);
+    tel.diskW = Number(sto.write_bps?.value || 0);
+    tel.topProcs = Array.isArray(sys.top_cpu) ? sys.top_cpu : [];
+    tel.procCount = sys.process_count?.available ? sys.process_count.value : null;
+    tel.osName = sys.os || "";
+    tel.host = sys.hostname || "";
+    tel.kern = sys.kernel || "";
+    tel.sess = `${sys.desktop_env || "Desktop"} (${sys.session_type || "auto"})`;
+    tel.onBat = Boolean(sys.on_battery?.value);
+    tel.batPct = sys.battery_pct?.available ? sys.battery_pct.value : null;
+    tel.disp = meta.display || "";
+
+    tel.histCpu.push(tel.cpuPct); if (tel.histCpu.length > 32) tel.histCpu.shift();
+    tel.histNet.push(Math.min(100, Math.log10(1 + tel.netRx + tel.netTx) * 14));
+    if (tel.histNet.length > 32) tel.histNet.shift();
+
+    updateHudDom();
+  };
+
+  window.livelySystemInformation = function (jsonStr) {
+    if (tel.hasData) return;
+    try {
+      const d = typeof jsonStr === "string" ? JSON.parse(jsonStr) : jsonStr;
+      tel.hasData = true;
+      tel.cpuPct = Number(d.CurrentCpu || 0);
+      tel.ramPct = Number(d.CurrentMemory || 0);
+      tel.netRx = Number(d.CurrentNetDown || 0);
+      tel.netTx = Number(d.CurrentNetUp || 0);
+      updateHudDom();
+    } catch (_) {}
+  };
+
+  let mx = 0, my = 0;
+  window.addEventListener("mousemove", (e) => {
+    mx = (e.clientX / Math.max(1, window.innerWidth)) * 2 - 1;
+    my = (e.clientY / Math.max(1, window.innerHeight)) * 2 - 1;
+  });
+  window.addEventListener("resize", resizeAll);
+
+  let simTime = 0, lastMs = performance.now();
+  const phantomWrap = document.getElementById("phantom-wrap");
+
+  function renderLoop(nowMs) {
+    requestAnimationFrame(renderLoop);
+    if (window.__aurawallPaused) { lastMs = nowMs; return; }
+    const prof = PROFILES[props.perfProfile] || PROFILES[1];
+    const dtMs = nowMs - lastMs;
+    if (dtMs < (1000 / prof.fps) * 0.92) return;
+    lastMs = nowMs;
+
+    const dt = Math.min(0.1, dtMs / 1000) * props.animSpeed;
+    tel.fps = Math.max(1, Math.min(60, Math.round(1000 / Math.max(16, dtMs))));
+    simTime += dt;
+
+    const th = THEMES[props.themePreset] || THEMES[0];
+    const cpuN = tel.cpuPct / 100.0;
+    const netN = Math.min(3.5, Math.log10(1 + tel.netRx + tel.netTx) * 0.45);
+
+    if (props.enableVisor) {
+      phantomWrap.style.transform = `translate3d(${-mx * 6}px, ${-my * 4}px, 0)`;
+    }
+
+    // 1. Hex Address & Packet Matrix Stream
+    const hCtx = hexCvs.getContext("2d");
+    const hw = hexCvs.width, hh = hexCvs.height;
+    hCtx.clearRect(0, 0, hw, hh);
+    if (props.enableHexRain) {
+      const fs = Math.max(10, Math.round(hh * 0.015));
+      hCtx.font = `bold ${fs}px Consolas, monospace`;
+      cols.forEach((c) => {
+        c.y += dt * c.spd * (0.8 + cpuN * 0.6 + netN * 0.25);
+        if (c.y > 1.05) {
+          c.y = -0.05;
+          c.txt = "0x" + Math.floor(Math.random() * 0xFFFF).toString(16).toUpperCase().padStart(4, "0");
+        }
+        hCtx.fillStyle = th.c1;
+        hCtx.globalAlpha = c.alpha * 0.42;
+        hCtx.fillText(c.txt, c.x * hw, c.y * hh);
+      });
+      hCtx.globalAlpha = 1.0;
+    }
+
+    // 2. Tactical Sweeping Azimuth Radar behind Emblem
+    const rCtx = radarCvs.getContext("2d");
+    const rw = radarCvs.width, rh = radarCvs.height;
+    rCtx.clearRect(0, 0, rw, rh);
+    if (props.enableRadar) {
+      const cx = rw * 0.5, cy = rh * 0.48, maxR = Math.min(rw, rh) * 0.34;
+      rCtx.save();
+      rCtx.translate(cx, cy);
+      rCtx.strokeStyle = th.c1;
+      [0.48, 0.72, 0.92, 1.0].forEach((f, idx) => {
+        rCtx.globalAlpha = idx === 2 ? 0.38 : 0.18;
+        rCtx.lineWidth = idx === 2 ? 2 : 1;
+        rCtx.setLineDash(idx === 1 ? [14, 10] : []);
+        rCtx.beginPath(); rCtx.arc(0, 0, maxR * f, 0, Math.PI * 2); rCtx.stroke();
+      });
+      rCtx.setLineDash([]);
+      // Sweeping radar cone
+      const sweep = simTime * (0.55 + cpuN * 0.75);
+      rCtx.beginPath();
+      rCtx.moveTo(0, 0);
+      rCtx.arc(0, 0, maxR * 0.98, sweep, sweep + 0.55);
+      rCtx.closePath();
+      rCtx.fillStyle = th.c1;
+      rCtx.globalAlpha = 0.14 * props.glowIntensity;
+      rCtx.fill();
+      rCtx.restore();
+    }
+
+    // 3. Three.js 3D Orbital Threat Rings
+    if (props.enableOrbits) {
+      orbitGrp.rotation.y = Math.sin(simTime * 0.18) * 0.22 + mx * 0.15;
+      sphereShell.rotation.y += dt * (0.14 + cpuN * 0.3);
+      r1.rotation.z += dt * (0.28 + netN * 0.2);
+      r2.rotation.z -= dt * 0.22;
+      beacons.forEach((b) => {
+        b.userData.a += dt * b.userData.spd;
+        const a = b.userData.a, rad = b.userData.r;
+        b.position.set(Math.cos(a) * rad, Math.sin(a) * Math.sin(b.userData.tilt) * rad, Math.sin(a) * Math.cos(b.userData.tilt) * rad);
+      });
+      renderer.render(scene, camera);
+    }
+  }
+
+  applyTheme();
+  requestAnimationFrame(renderLoop);
+})();
+</script>
+</body>
+</html>
