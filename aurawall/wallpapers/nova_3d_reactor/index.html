@@ -7,7 +7,7 @@
 <style>
   :root {
     --c1: #38bdf8;
-    --c2: #a855f7;
+    --c2: #0284c7;
     --ok: #22d3ee;
     --warn: #f59e0b;
     --hot: #f43f5e;
@@ -562,14 +562,14 @@
     "Mechanical Universe", "Network Universe", "Glass Hardware", "Dark Matter"
   ];
   const PALETTES = [
-    { name: "NOVA Default",     c1: "#38bdf8", c2: "#a855f7", bg: 0x040814 },
-    { name: "Cyan Reactor",     c1: "#06b6d4", c2: "#3b82f6", bg: 0x020b14 },
+    { name: "NOVA Default",     c1: "#38bdf8", c2: "#0284c7", bg: 0x030711 },
+    { name: "Cyan Reactor",     c1: "#06b6d4", c2: "#2563eb", bg: 0x020a13 },
     { name: "Blue Plasma",      c1: "#3b82f6", c2: "#38bdf8", bg: 0x030816 },
     { name: "Purple Core",      c1: "#8b5cf6", c2: "#ec4899", bg: 0x070414 },
     { name: "Emerald Energy",   c1: "#10b981", c2: "#34d399", bg: 0x020d08 },
     { name: "Red Alert",        c1: "#f43f5e", c2: "#f59e0b", bg: 0x130408 },
     { name: "Minimal Dark",     c1: "#94a3b8", c2: "#38bdf8", bg: 0x030508 },
-    { name: "Ultra Cinematic",  c1: "#38bdf8", c2: "#f59e0b", bg: 0x050812 },
+    { name: "Ultra Cinematic",  c1: "#38bdf8", c2: "#e0f2fe", bg: 0x03060e },
   ];
   const PERF_PROFILES = [
     { label: "ULTRA", fps: 60, dpr: 1.75, particles: 1400 },
@@ -596,7 +596,7 @@
     bgMode: 1,
     weatherEffect: 0,
     primaryColor: "#38BDF8",
-    secondaryColor: "#A855F7",
+    secondaryColor: "#0284C7",
     energyIntensity: 1.0,
     animSpeed: 1.0,
     particleDensity: 0.8,
@@ -625,6 +625,7 @@
   if (urlCam !== null && !isNaN(Number(urlCam))) {
     props.cameraMode = Number(urlCam);
   }
+  const initialGlowOff = URL_PARAMS.get("glowOff") === "1";
   const MAX_HIST = 900;
   const tel = {
     hasData: false,
@@ -2147,25 +2148,29 @@
     fillLight.intensity = (1.1 + ramN * 0.9) * props.energyIntensity;
     warmLight.intensity = heatN * 2.5 * props.energyIntensity;
 
-    const px = mouseX * 1.25 * props.cameraSensitivity;
-    const py = mouseY * 0.85 * props.cameraSensitivity;
-    if (props.cameraMode === 0) { // Three-Quarter View (Default AAA Perspective Depth)
-      camera.position.x += (2.55 + Math.sin(simTime * 0.25) * 0.42 + px - camera.position.x) * 0.05;
-      camera.position.y += (1.75 + Math.cos(simTime * 0.35) * 0.30 + py - camera.position.y) * 0.05;
+    const px = mouseX * 1.15 * props.cameraSensitivity;
+    const py = mouseY * 0.78 * props.cameraSensitivity;
+    if (props.cameraMode === 0) { // THREE-QUARTER (Default Industrial Perspective)
+      camera.position.x += (2.55 + Math.sin(simTime * 0.25) * 0.36 + px - camera.position.x) * 0.05;
+      camera.position.y += (1.72 + Math.cos(simTime * 0.35) * 0.26 + py - camera.position.y) * 0.05;
       camera.position.z += (11.35 - camera.position.z) * 0.05;
-    } else if (props.cameraMode === 1) { // Cinematic Drift
-      camera.position.x += (Math.sin(simTime * 0.30) * 2.2 + px - camera.position.x) * 0.04;
-      camera.position.y += (2.05 + Math.cos(simTime * 0.40) * 0.60 + py - camera.position.y) * 0.04;
-      camera.position.z += (11.0 + Math.sin(simTime * 0.22) * 1.1 - camera.position.z) * 0.04;
-    } else if (props.cameraMode === 2) { // Front View
-      camera.position.x += (px * 0.5 - camera.position.x) * 0.08;
-      camera.position.y += (1.05 + py * 0.4 - camera.position.y) * 0.08;
-      camera.position.z += (11.6 - camera.position.z) * 0.08;
-    } else if (props.cameraMode === 3) { // Orbit View
-      const ang = simTime * 0.25 + px * 0.45;
-      camera.position.set(Math.sin(ang) * 11.4, 2.0 + py, Math.cos(ang) * 11.4);
-    } else { // Static Wallpaper View
-      camera.position.set(1.8 + px * 0.2, 1.50 + py * 0.2, 11.4);
+    } else if (props.cameraMode === 1) { // HERO VIEW (Bold low-angle close presence)
+      camera.position.x += (1.25 + Math.sin(simTime * 0.22) * 0.55 + px - camera.position.x) * 0.05;
+      camera.position.y += (-0.25 + py * 0.5 - camera.position.y) * 0.05;
+      camera.position.z += (9.4 - camera.position.z) * 0.05;
+    } else if (props.cameraMode === 2) { // ENGINEERING VIEW (Elevated structural inspection)
+      camera.position.x += (-2.8 + px * 0.4 - camera.position.x) * 0.06;
+      camera.position.y += (3.1 + py * 0.4 - camera.position.y) * 0.06;
+      camera.position.z += (10.2 - camera.position.z) * 0.06;
+    } else if (props.cameraMode === 3) { // CINEMATIC DRIFT
+      camera.position.x += (Math.sin(simTime * 0.28) * 2.4 + px - camera.position.x) * 0.04;
+      camera.position.y += (1.85 + Math.cos(simTime * 0.38) * 0.55 + py - camera.position.y) * 0.04;
+      camera.position.z += (10.6 + Math.sin(simTime * 0.20) * 1.1 - camera.position.z) * 0.04;
+    } else if (props.cameraMode === 4) { // ORBIT VIEW
+      const ang = simTime * 0.24 + px * 0.45;
+      camera.position.set(Math.sin(ang) * 10.8, 1.9 + py, Math.cos(ang) * 10.8);
+    } else { // STATIC WALLPAPER VIEW
+      camera.position.set(1.6 + px * 0.2, 1.45 + py * 0.2, 11.4);
     }
     camera.lookAt(0, -0.18, 0);
 
@@ -2300,7 +2305,18 @@
     renderer.render(scene, camera);
   }
 
+  window.novaReactorInspector = {
+    setGlow: (on) => {
+      reactorEnv.setGlowEnabled(on);
+      particleField.visible = on && (props.bgMode !== 0 || props.weatherEffect !== 0);
+      gridHelper.visible = on && (props.bgMode !== 0 || props.environment === 1 || props.environment === 3);
+    },
+    setPart: (name, on) => reactorEnv.setPartVisible(name, on),
+    setCamera: (idx) => { props.cameraMode = idx; },
+  };
+
   applyVisualSettings();
+  if (initialGlowOff) window.novaReactorInspector.setGlow(false);
   requestAnimationFrame(renderLoop);
 })();
 </script>

@@ -38,11 +38,12 @@
     "text": "Camera Perspective",
     "value": 0,
     "items": [
-      "Three-Quarter View",
+      "Three-Quarter (Default)",
+      "Hero View",
+      "Engineering Elevation",
       "Cinematic Drift",
-      "Front View",
       "Orbit View",
-      "Static Wallpaper View"
+      "Static View"
     ]
   },
   "colorPalette": {
@@ -113,7 +114,7 @@
   "secondaryColor": {
     "type": "color",
     "text": "Secondary Energy Color",
-    "value": "#A855F7"
+    "value": "#0284C7"
   },
   "energyIntensity": {
     "type": "slider",
