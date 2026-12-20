@@ -35,13 +35,14 @@
   },
   "cameraMode": {
     "type": "dropdown",
-    "text": "Camera Mode",
+    "text": "Camera Perspective",
     "value": 0,
     "items": [
-      "Floating Drift",
-      "Auto Orbit",
-      "Fixed Command",
-      "First-Person Fly"
+      "Three-Quarter View",
+      "Cinematic Drift",
+      "Front View",
+      "Orbit View",
+      "Static Wallpaper View"
     ]
   },
   "colorPalette": {

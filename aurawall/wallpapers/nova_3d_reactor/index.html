@@ -51,7 +51,7 @@
     padding: clamp(8px, 1.1vw, 18px) clamp(10px, 1.3vw, 22px);
     transform-origin: center center;
     transform: scale(var(--hud-scale));
-    transition: opacity 0.28s ease;
+    transition: opacity 0.08s ease;
   }
   #hud.hud-hidden { opacity: 0; }
 
@@ -549,6 +549,7 @@
 </div>
 
 <script src="three.min.js"></script>
+<script src="reactor_aaa.js"></script>
 <script>
 (() => {
   "use strict";
@@ -615,7 +616,15 @@
     showClock: true,
   };
 
-  // Bounded historical telemetry ring buffer (up to 900 ticks = 15m)
+  // Dedicated visual test hook: ?reactorOnly=1 hides HUD completely for 1080p/1440p/4K inspection
+  const URL_PARAMS = new URLSearchParams(window.location.search || "");
+  if (URL_PARAMS.get("reactorOnly") === "1") {
+    props.hudStyle = 4;
+  }
+  const urlCam = URL_PARAMS.get("cam");
+  if (urlCam !== null && !isNaN(Number(urlCam))) {
+    props.cameraMode = Number(urlCam);
+  }
   const MAX_HIST = 900;
   const tel = {
     hasData: false,
@@ -650,7 +659,9 @@
       alpha: false,
     });
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.22;
+    renderer.toneMappingExposure = 1.24;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   } catch (e) {
     document.getElementById("webgl-error").style.display = "flex";
     throw e;
@@ -658,6 +669,20 @@
 
   scene = new THREE.Scene();
   scene.fog = new THREE.FogExp2(0x040814, 0.028);
+
+  // Directional key light for crisp AAA mechanical armor self-shadowing
+  const dirKeyLight = new THREE.DirectionalLight(0xe0f2fe, 1.85);
+  dirKeyLight.position.set(5.5, 8.5, 7.5);
+  dirKeyLight.castShadow = true;
+  dirKeyLight.shadow.mapSize.set(1024, 1024);
+  dirKeyLight.shadow.camera.near = 1;
+  dirKeyLight.shadow.camera.far = 26;
+  dirKeyLight.shadow.camera.left = -5;
+  dirKeyLight.shadow.camera.right = 5;
+  dirKeyLight.shadow.camera.top = 5;
+  dirKeyLight.shadow.camera.bottom = -5;
+  dirKeyLight.shadow.bias = -0.0005;
+  scene.add(dirKeyLight);
 
   // Procedural HDRI-like Studio Environment Map (gives all metals crisp Blender-like reflections)
   try {
@@ -1069,9 +1094,9 @@
   const gridHelper = new THREE.Group();
   const floorDisc = new THREE.Mesh(new THREE.CircleGeometry(24, 64), floorShaderMat);
   floorDisc.rotation.x = -Math.PI / 2;
-  floorDisc.position.y = -3.15;
+  floorDisc.position.y = -2.68;
   const polarRing = new THREE.PolarGridHelper(15, 16, 8, 64, 0x38bdf8, 0x10203a);
-  polarRing.position.y = -3.14;
+  polarRing.position.y = -2.67;
   polarRing.material.transparent = true;
   polarRing.material.opacity = 0.25;
   gridHelper.add(floorDisc, polarRing);
@@ -1123,164 +1148,14 @@
     return g;
   }
 
-  // --- ENV 0: REACTOR CORE (HD Multi-Axis Fusion Tokamak Containment Chamber) ---
-  const reactorEnv = (() => {
-    const g = makeGroup(0);
-    const centerAssembly = new THREE.Group();
-    centerAssembly.position.set(0, 0.35, 0);
-    g.add(centerAssembly);
-
-    // 1. Volumetric 3D FBM Fusion Star-Core + Fresnel Containment Shell + Coronas
-    const coreMesh = new THREE.Mesh(new THREE.SphereGeometry(0.95, 48, 48), reactorShaderMat);
-    const coreShell = new THREE.Mesh(new THREE.SphereGeometry(1.08, 42, 42), fresnelShaderMat);
-    const coreCage = new THREE.Mesh(new THREE.IcosahedronGeometry(1.24, 2), wireMat);
-    const coreAuraA = makeGlowSprite(c1, 5.8, 0.65);
-    const coreAuraB = makeGlowSprite(c2, 3.2, 0.48);
-    centerAssembly.add(coreMesh, coreShell, coreCage, coreAuraA, coreAuraB);
-
-    // 2. 16 Curved 3D D-Shaped Tokamak Magnetic Toroidal Coils framing the sphere in depth
-    const tokamakRing = new THREE.Group();
-    const dCoilGeo = new THREE.TorusGeometry(1.48, 0.055, 14, 48, Math.PI * 1.45);
-    const dCoilGlowGeo = new THREE.TorusGeometry(1.41, 0.02, 8, 40, Math.PI * 1.45);
-    for (let i = 0; i < 16; i++) {
-      const a = (i / 16) * Math.PI * 2;
-      const coilWrap = new THREE.Group();
-      coilWrap.rotation.y = a;
-      const steelCoil = new THREE.Mesh(dCoilGeo, i % 4 === 0 ? accentMetalMat : metalMat);
-      steelCoil.rotation.z = -Math.PI * 0.725;
-      const glowCoil = new THREE.Mesh(dCoilGlowGeo, i % 2 === 0 ? glowMat1 : glowMat2);
-      glowCoil.rotation.z = -Math.PI * 0.725;
-      coilWrap.add(steelCoil, glowCoil);
-      tokamakRing.add(coilWrap);
-    }
-    tokamakRing.rotation.x = 0.25;
-    centerAssembly.add(tokamakRing);
-
-    // 3. 3 Nested Heavy Machined 3D Gyroscope Gimbal Assemblies (High-Segment Smooth)
-    function makeGyroAssembly(radius, tubeR, mat, accentMat, clamps = 6) {
-      const ringGrp = new THREE.Group();
-      ringGrp.add(new THREE.Mesh(new THREE.TorusGeometry(radius, tubeR, 20, 96), mat));
-      ringGrp.add(new THREE.Mesh(new THREE.TorusGeometry(radius - tubeR * 1.15, tubeR * 0.34, 12, 96), accentMat));
-      for (let c = 0; c < clamps; c++) {
-        const ca = (c / clamps) * Math.PI * 2;
-        const cl = new THREE.Group();
-        cl.position.set(Math.cos(ca) * radius, Math.sin(ca) * radius, 0);
-        cl.rotation.z = ca;
-        cl.add(new THREE.Mesh(new THREE.BoxGeometry(tubeR * 3.4, tubeR * 3.0, tubeR * 3.2), darkMetalMat));
-        const pin = new THREE.Mesh(new THREE.CylinderGeometry(tubeR * 0.6, tubeR * 0.6, tubeR * 3.8, 12), accentMat);
-        pin.rotation.x = Math.PI / 2;
-        cl.add(pin);
-        ringGrp.add(cl);
-      }
-      return ringGrp;
-    }
-
-    const ring1 = makeGyroAssembly(1.98, 0.068, accentMetalMat, glowMat1, 6);
-    ring1.rotation.set(0.45, 0.3, 0);
-    const ring2 = makeGyroAssembly(2.48, 0.056, metalMat, glowMat2, 8);
-    ring2.rotation.set(-0.55, 0.65, 0.25);
-    const ring3 = makeGyroAssembly(2.96, 0.045, darkMetalMat, glowMat1, 4);
-    ring3.rotation.set(0.95, -0.4, 0.5);
-
-    const holoDial = new THREE.Mesh(
-      new THREE.RingGeometry(1.55, 2.85, 72),
-      new THREE.MeshBasicMaterial({ map: texReactorDial, color: c1, transparent: true, opacity: 0.52, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false })
-    );
-    holoDial.rotation.x = -0.35;
-    centerAssembly.add(ring1, ring2, ring3, holoDial);
-
-    // 4. Dual 3D Helical Magnetic Flux Conduits with Animated Pulse Shader
-    const helixCurves = [];
-    for (let h = 0; h < 2; h++) {
-      const pts = [];
-      for (let s = 0; s <= 72; s++) {
-        const t = (s / 72) * Math.PI * 2;
-        const phase = h * Math.PI;
-        const rMod = 1.65 + 0.42 * Math.sin(t * 3.0 + phase);
-        pts.push(new THREE.Vector3(
-          Math.cos(t) * rMod,
-          Math.sin(t * 2.0 + phase) * 1.15,
-          Math.sin(t) * rMod
-        ));
-      }
-      const crv = new THREE.CatmullRomCurve3(pts, true);
-      const helixMesh = new THREE.Mesh(new THREE.TubeGeometry(crv, 110, 0.036, 10, true), conduitShaderMat);
-      centerAssembly.add(helixMesh);
-      helixCurves.push(helixMesh);
-    }
-
-    // 5. Expanding Equatorial Plasma Shockwave Rings
-    const waves = [];
-    for (let w = 0; w < 2; w++) {
-      const wm = new THREE.Mesh(
-        new THREE.RingGeometry(1.1, 1.24, 64),
-        new THREE.MeshBasicMaterial({ color: c1, transparent: true, opacity: 0.55, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false })
-      );
-      wm.rotation.x = Math.PI / 2;
-      wm.userData = { phase: w * 0.5 };
-      centerAssembly.add(wm);
-      waves.push(wm);
-    }
-
-    // 6. Four Armored Overhead Laser Containment Pylons & Converging Beams
-    const emitterArmGeo = new THREE.BoxGeometry(0.26, 2.8, 0.26);
-    const beamGeo = new THREE.CylinderGeometry(0.03, 0.14, 3.6, 16, 1, true);
-    const pylonCorners = [[-3.3, 2.55, -2.0], [3.3, 2.55, -2.0], [-2.8, 2.45, 2.1], [2.8, 2.45, 2.1]];
-    pylonCorners.forEach(([px, py, pz]) => {
-      const armGrp = new THREE.Group();
-      armGrp.position.set(px, py, pz);
-      armGrp.lookAt(0, 0.35, 0);
-      const barrel = new THREE.Mesh(emitterArmGeo, darkMetalMat);
-      barrel.rotation.x = Math.PI / 2;
-      barrel.position.z = -1.1;
-      const tip = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.20, 0.35, 16), accentMetalMat);
-      tip.rotation.x = Math.PI / 2;
-      tip.position.z = 0.2;
-      const beam = new THREE.Mesh(beamGeo, beamShaderMat);
-      beam.rotation.x = Math.PI / 2;
-      beam.position.z = 2.0;
-      const flare = makeGlowSprite(c1, 1.15, 0.7);
-      flare.position.z = 0.35;
-      armGrp.add(barrel, tip, beam, flare);
-      g.add(armGrp);
-    });
-
-    // 7. Stepped Sunken Chamber Well & Sub-Floor Counter-Rotating Iris Turbine
-    const plinth = new THREE.Group();
-    plinth.position.set(0, -3.05, 0);
-    const wellOuter = new THREE.Mesh(new THREE.CylinderGeometry(3.55, 4.15, 0.26, 64), darkMetalMat);
-    const wellInner = new THREE.Mesh(new THREE.CylinderGeometry(2.45, 2.95, 0.24, 64), metalMat);
-    wellInner.position.y = 0.22;
-    const wellGlowRing = new THREE.Mesh(new THREE.TorusGeometry(2.48, 0.036, 12, 72), glowMat1);
-    wellGlowRing.rotation.x = Math.PI / 2;
-    wellGlowRing.position.y = 0.34;
-    const floorDial = new THREE.Mesh(
-      new THREE.CircleGeometry(4.2, 64),
-      new THREE.MeshBasicMaterial({ map: texReactorDial, color: c1, transparent: true, opacity: 0.62, blending: THREE.AdditiveBlending, depthWrite: false })
-    );
-    floorDial.rotation.x = -Math.PI / 2;
-    floorDial.position.y = 0.04;
-
-    const rotor = new THREE.Group();
-    rotor.position.y = 0.36;
-    const bladeGeo = new THREE.BoxGeometry(0.24, 0.04, 1.45);
-    for (let b = 0; b < 12; b++) {
-      const bw = new THREE.Group();
-      bw.rotation.y = (b / 12) * Math.PI * 2;
-      const bl = new THREE.Mesh(bladeGeo, b % 3 === 0 ? glowMat2 : accentMetalMat);
-      bl.position.z = 1.25;
-      bl.rotation.z = 0.42;
-      bw.add(bl);
-      rotor.add(bw);
-    }
-    plinth.add(wellOuter, wellInner, wellGlowRing, floorDial, rotor);
-    g.add(plinth);
-
-    // Unused fields aliased safely for compatibility
-    const tankLiquid = new THREE.Mesh();
-    const coreBars = [];
-    return { g, coreMesh, coreCage, coreAuraA, coreAuraB, tokamakRing, holoDial, floorDial, ring1, ring2, ring3, helixCurves, waves, rotor, tankLiquid, coreBars };
-  })();
+  // --- ENV 0: REACTOR CORE (Modular AAA 3D Fusion Containment Machine) ---
+  const reactorEnv = window.NovaAAAReactor.build(THREE, {
+    parentGroup: makeGroup(0),
+    c1,
+    c2,
+    texSoftGlow,
+    shaderUniforms: reactorShaderUniforms,
+  });
 
   // --- ENV 1: CYBERPUNK CITY ---
   const cyberEnv = (() => {
@@ -1804,12 +1679,9 @@
     netEnv.globeMat.emissive.copy(col1);
     hwEnv.mobo.material.emissive.copy(col1);
     hwEnv.frame.material.color.copy(col1);
-    reactorEnv.holoDial.material.color.copy(col1);
-    reactorEnv.floorDial.material.color.copy(col1);
-    reactorEnv.coreAuraA.material.color.copy(col1);
-    reactorEnv.coreAuraB.material.color.copy(col2);
-    reactorEnv.waves.forEach((w) => w.material.color.copy(col1));
+    reactorEnv.setColors(col1, col2);
     darkEnv.haloAura.material.color.copy(col1);
+    renderer.shadowMap.enabled = props.perfProfile <= 1; // Shadows active on ULTRA/HIGH; GT-730 Balanced saves shadow pass
 
     envGroups.forEach((grp, idx) => { grp.visible = idx === props.environment; });
     document.getElementById("scene-label").textContent =
@@ -2275,54 +2147,31 @@
     fillLight.intensity = (1.1 + ramN * 0.9) * props.energyIntensity;
     warmLight.intensity = heatN * 2.5 * props.energyIntensity;
 
-    const px = mouseX * 1.45 * props.cameraSensitivity;
-    const py = mouseY * 0.95 * props.cameraSensitivity;
-    if (props.cameraMode === 0) {
-      camera.position.x += (Math.sin(simTime * 0.32) * 1.15 + px - camera.position.x) * 0.05;
-      camera.position.y += (2.05 + Math.cos(simTime * 0.42) * 0.4 + py - camera.position.y) * 0.05;
-      camera.position.z += (12.2 - camera.position.z) * 0.05;
-    } else if (props.cameraMode === 1) {
-      const ang = simTime * 0.22 + px * 0.45;
-      camera.position.set(Math.sin(ang) * 12.2, 2.35 + py, Math.cos(ang) * 12.2);
-    } else if (props.cameraMode === 2) {
-      camera.position.set(px * 0.35, 2.1 + py * 0.28, 12.3);
-    } else {
-      camera.position.x = Math.sin(simTime * 0.28) * 3.2 + px;
-      camera.position.y = 1.5 + Math.sin(simTime * 0.55) * 0.7 + py;
-      camera.position.z = 9.8 + Math.cos(simTime * 0.3) * 1.9;
+    const px = mouseX * 1.25 * props.cameraSensitivity;
+    const py = mouseY * 0.85 * props.cameraSensitivity;
+    if (props.cameraMode === 0) { // Three-Quarter View (Default AAA Perspective Depth)
+      camera.position.x += (2.55 + Math.sin(simTime * 0.25) * 0.42 + px - camera.position.x) * 0.05;
+      camera.position.y += (1.75 + Math.cos(simTime * 0.35) * 0.30 + py - camera.position.y) * 0.05;
+      camera.position.z += (11.35 - camera.position.z) * 0.05;
+    } else if (props.cameraMode === 1) { // Cinematic Drift
+      camera.position.x += (Math.sin(simTime * 0.30) * 2.2 + px - camera.position.x) * 0.04;
+      camera.position.y += (2.05 + Math.cos(simTime * 0.40) * 0.60 + py - camera.position.y) * 0.04;
+      camera.position.z += (11.0 + Math.sin(simTime * 0.22) * 1.1 - camera.position.z) * 0.04;
+    } else if (props.cameraMode === 2) { // Front View
+      camera.position.x += (px * 0.5 - camera.position.x) * 0.08;
+      camera.position.y += (1.05 + py * 0.4 - camera.position.y) * 0.08;
+      camera.position.z += (11.6 - camera.position.z) * 0.08;
+    } else if (props.cameraMode === 3) { // Orbit View
+      const ang = simTime * 0.25 + px * 0.45;
+      camera.position.set(Math.sin(ang) * 11.4, 2.0 + py, Math.cos(ang) * 11.4);
+    } else { // Static Wallpaper View
+      camera.position.set(1.8 + px * 0.2, 1.50 + py * 0.2, 11.4);
     }
-    camera.lookAt(0, -0.05, 0);
+    camera.lookAt(0, -0.18, 0);
 
     if (props.environment === 0) {
-      const e = reactorEnv;
-      e.coreMesh.rotation.y += dt * (0.4 + cpuN * 1.4);
-      e.coreMesh.rotation.x += dt * (0.18 + cpuN * 0.5);
-      e.coreMesh.scale.setScalar(0.95 + cpuN * 0.16);
-      e.coreCage.rotation.y -= dt * 0.35;
-      e.coreCage.rotation.z += dt * 0.22;
-      e.coreAuraA.scale.setScalar((5.4 + cpuN * 2.5 + Math.sin(simTime * 3.2) * 0.3) * props.energyIntensity);
-      e.coreAuraB.scale.setScalar((3.0 + gpuDriver * 1.4) * props.energyIntensity);
-
-      e.tokamakRing.rotation.y += dt * (0.28 + cpuN * 0.75);
-      e.tokamakRing.rotation.z = Math.sin(simTime * 0.45) * 0.18;
-
-      e.ring1.rotation.x += dt * (0.55 + cpuN * 1.3);
-      e.ring1.rotation.y += dt * 0.42;
-      e.ring2.rotation.y -= dt * (0.48 + gpuDriver * 1.15);
-      e.ring2.rotation.z += dt * 0.36;
-      e.ring3.rotation.z -= dt * (0.32 + ramN * 0.5);
-      e.ring3.rotation.x += dt * 0.26;
-      e.holoDial.rotation.z -= dt * (0.24 + cpuN * 0.6);
-      e.floorDial.rotation.z += dt * 0.16;
-      e.rotor.rotation.y -= dt * (1.2 + gpuDriver * 4.5 + heatN * 2.0);
-      e.helixCurves.forEach((hc, hi) => {
-        hc.rotation.y += dt * (hi === 0 ? 0.42 : -0.34) * (1 + netSpeed * 0.25);
-      });
-      e.waves.forEach((w) => {
-        const cyc = (simTime * (0.42 + cpuN * 0.65) + w.userData.phase) % 1.0;
-        const sc = 1.0 + cyc * 2.4;
-        w.scale.set(sc, sc, 1);
-        w.material.opacity = (1.0 - cyc) * 0.45 * props.energyIntensity;
+      reactorEnv.update(dt, simTime, {
+        cpuN, ramN, gpuDriver, heatN, netSpeed, intensity: props.energyIntensity,
       });
     } else if (props.environment === 1) {
       const e = cyberEnv;
