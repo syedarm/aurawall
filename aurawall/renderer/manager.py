@@ -349,10 +349,17 @@ class WallpaperManager(QObject):
 
     def _on_telemetry_snapshot(self, snap: dict[str, Any]) -> None:
         enriched = dict(snap)
+        scr = QGuiApplication.primaryScreen()
+        disp_str = (
+            f"{scr.size().width()}x{scr.size().height()} @ {int(round(scr.refreshRate() or 60))}Hz"
+            if scr is not None
+            else "N/A"
+        )
         enriched["meta"] = {
             "render_mode": self.config.render_mode,
             "mouse_interaction": self.config.mouse_interaction,
             "on_battery": bool(snap.get("system", {}).get("on_battery", {}).get("value")),
+            "display": disp_str,
         }
         self.telemetry_snapshot.emit(enriched)
         if not self.config.enable_system_stats or self._is_effectively_paused():

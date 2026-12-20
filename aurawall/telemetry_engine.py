@@ -1122,10 +1122,37 @@ class ProcessAndHealthCollector:
             self._last_top_ts = ts
 
         assert self._cached_top is not None
+        if not hasattr(self, "_identity"):
+            os_pretty = f"{platform.system()} {platform.release()}"
+            if sys.platform.startswith("linux"):
+                try:
+                    for ln in Path("/etc/os-release").read_text(encoding="utf-8", errors="ignore").splitlines():
+                        if ln.startswith("PRETTY_NAME="):
+                            os_pretty = ln.split("=", 1)[1].strip().strip('"')
+                            break
+                except OSError:
+                    pass
+            de = os.environ.get("XDG_CURRENT_DESKTOP") or ("Windows Shell" if sys.platform == "win32" else "Linux Desktop")
+            sess = os.environ.get("XDG_SESSION_TYPE") or ("win32" if sys.platform == "win32" else "x11")
+            self._identity = {
+                "hostname": platform.node() or os.environ.get("COMPUTERNAME") or "localhost",
+                "user": os.environ.get("USERNAME") or os.environ.get("USER") or "user",
+                "os_pretty": os_pretty,
+                "desktop_env": de,
+                "session_type": sess,
+                "arch": platform.machine(),
+                "kernel": platform.release(),
+            }
         return {
             "battery_pct": bat_pct,
             "on_battery": on_bat,
-            "os": f"{platform.system()} {platform.release()}",
+            "os": self._identity["os_pretty"],
+            "hostname": self._identity["hostname"],
+            "user": self._identity["user"],
+            "desktop_env": self._identity["desktop_env"],
+            "session_type": self._identity["session_type"],
+            "arch": self._identity["arch"],
+            "kernel": self._identity["kernel"],
             "top_cpu": self._cached_top["top_cpu"],
             "top_ram": self._cached_top["top_ram"],
             "process_count": metric_entry(

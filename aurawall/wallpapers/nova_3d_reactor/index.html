@@ -1,257 +1,550 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="utf-8" />
+<meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>NOVA: Living Reactor 3D</title>
+<title>NOVA Living Reactor — 3D Telemetry Command Center</title>
 <style>
   :root {
     --c1: #38bdf8;
     --c2: #a855f7;
+    --ok: #22d3ee;
     --warn: #f59e0b;
-    --hot: #ef4444;
-    --ok: #10b981;
-    --bg-card: rgba(11, 16, 28, 0.62);
-    --border-card: rgba(56, 189, 248, 0.24);
+    --hot: #f43f5e;
+    --panel-alpha: 0.80;
+    --panel-bg: rgba(5, 11, 24, var(--panel-alpha));
+    --panel-border: rgba(56, 189, 248, 0.30);
     --text-main: #f1f5f9;
     --text-dim: #94a3b8;
-    --hud-scale: 1;
-  }
-  * { box-sizing: border-box; user-select: none; }
-  html, body {
-    margin: 0; padding: 0; width: 100%; height: 100%;
-    overflow: hidden; background: #04070f;
-    font-family: "Segoe UI", "Inter", system-ui, -apple-system, sans-serif;
-    color: var(--text-main);
-  }
-  #gl-canvas {
-    position: fixed; inset: 0; width: 100vw; height: 100vh; display: block;
-  }
-  #webgl-error {
-    position: fixed; inset: 0; display: none; align-items: center; justify-content: center;
-    background: #060913; color: #f87171; font-size: 16px; text-align: center; padding: 32px; z-index: 40;
+    --text-mute: #64748b;
+    --hud-scale: 1.0;
   }
 
-  /* Holographic HUD Overlay */
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: #020611;
+    color: var(--text-main);
+    font-family: "Segoe UI", "Inter", system-ui, -apple-system, sans-serif;
+    font-variant-numeric: tabular-nums;
+  }
+
+  #gl-canvas {
+    position: fixed; inset: 0; width: 100%; height: 100%;
+    display: block; z-index: 0;
+  }
+
+  /* Subtle sci-fi cockpit grid vignette overlay (never catches mouse) */
+  #hud-vignette {
+    position: fixed; inset: 0; z-index: 1; pointer-events: none;
+    background:
+      radial-gradient(circle at 50% 48%, rgba(56, 189, 248, 0.03) 0%, rgba(2, 6, 17, 0.25) 68%, rgba(2, 5, 14, 0.58) 100%);
+  }
+
+  /* Full-Screen Symmetrical Control Room Grid */
   #hud {
-    position: fixed; inset: 0; pointer-events: none; z-index: 10;
-    padding: 22px 26px;
-    display: flex; flex-direction: column; justify-content: space-between;
+    position: fixed; inset: 0; z-index: 2; pointer-events: none;
+    display: grid;
+    grid-template-rows: auto 1fr auto auto;
+    gap: clamp(6px, 0.8vh, 12px);
+    padding: clamp(8px, 1.1vw, 18px) clamp(10px, 1.3vw, 22px);
     transform-origin: center center;
+    transform: scale(var(--hud-scale));
     transition: opacity 0.28s ease;
   }
-  #hud.hud-hidden { opacity: 0; visibility: hidden; }
+  #hud.hud-hidden { opacity: 0; }
 
-  .hud-top, .hud-bottom {
-    display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; flex-wrap: nowrap;
+  /* Row Definitions */
+  .row-top {
+    display: grid;
+    grid-template-columns: minmax(220px, 24%) 1fr minmax(220px, 24%);
+    gap: clamp(8px, 1vw, 16px);
+    align-items: stretch;
   }
-  .hud-bottom { align-items: flex-end; }
-  .hud-col { display: flex; gap: 12px; align-items: stretch; flex-wrap: wrap; }
+  .row-mid {
+    display: grid;
+    grid-template-columns: minmax(245px, 21.5%) 1fr minmax(245px, 21.5%);
+    gap: clamp(8px, 1.1vw, 18px);
+    align-items: center;
+    min-height: 0;
+  }
+  .row-low {
+    display: grid;
+    grid-template-columns: minmax(260px, 27%) 1fr minmax(260px, 27%);
+    gap: clamp(8px, 1vw, 16px);
+    align-items: end;
+  }
+  .row-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 5px 14px;
+    background: rgba(4, 9, 20, 0.78);
+    border: 1px solid rgba(56, 189, 248, 0.22);
+    border-radius: 6px;
+    font-size: clamp(9.5px, 0.75vw, 11.5px);
+    color: var(--text-dim);
+    backdrop-filter: blur(10px);
+    letter-spacing: 0.06em;
+  }
+  .foot-item { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .foot-val { color: var(--text-main); font-weight: 600; }
 
+  /* Chamfered Cyberpunk Panel Styling */
   .panel {
-    background: var(--bg-card);
-    border: 1px solid var(--border-card);
-    border-radius: 12px;
-    padding: 11px 14px;
-    min-width: 195px;
-    backdrop-filter: blur(8px);
-    box-shadow: 0 8px 28px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.06);
-    transform: scale(var(--hud-scale));
-    transform-origin: top left;
+    position: relative;
+    background: var(--panel-bg);
+    border: 1px solid var(--panel-border);
+    border-radius: 10px;
+    padding: clamp(8px, 0.9vw, 13px) clamp(10px, 1.05vw, 15px);
+    backdrop-filter: blur(12px);
+    box-shadow:
+      0 8px 28px rgba(0, 0, 0, 0.52),
+      inset 0 1px 0 rgba(255, 255, 255, 0.07),
+      inset 0 0 18px rgba(56, 189, 248, 0.04);
+    overflow: hidden;
   }
-  .hud-bottom .panel { transform-origin: bottom left; }
-  .hud-right .panel { transform-origin: top right; }
-  .hud-bottom .hud-right .panel { transform-origin: bottom right; }
+  .panel::before {
+    content: "";
+    position: absolute; top: 0; left: 10%; right: 10%; height: 1.5px;
+    background: linear-gradient(90deg, transparent, var(--c1), transparent);
+    opacity: 0.65;
+  }
+  /* Minimal bracket corner glow */
+  .wing-left { border-left: 2.5px solid var(--c1); }
+  .wing-right { border-right: 2.5px solid var(--c2); }
 
   body[data-hud="glass"] .panel {
-    background: rgba(15, 23, 42, 0.34);
-    border-color: rgba(255,255,255,0.16);
+    background: rgba(9, 17, 36, 0.45);
+    border-radius: 14px;
+    border-color: rgba(255, 255, 255, 0.14);
   }
-  body[data-hud="minimal"] .panel {
-    background: rgba(6, 10, 20, 0.35);
-    border-color: transparent;
-    box-shadow: none;
-  }
-  body[data-hud="minimal"] .sub-rows { display: none; }
+  body[data-hud="minimal"] .detail-only { display: none !important; }
   body[data-hud="circular"] .panel {
-    border-radius: 22px;
-    background: radial-gradient(circle at top left, rgba(56,189,248,0.12), rgba(10,14,24,0.68));
+    background: rgba(4, 9, 20, 0.65);
+    border-radius: 16px;
   }
+  body[data-hud="circular"] .detail-only { display: none !important; }
 
   .hdr-row {
-    display: flex; justify-content: space-between; align-items: center; gap: 10px;
-    margin-bottom: 6px; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase;
-    color: var(--text-dim); font-weight: 700;
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: clamp(9.5px, 0.78vw, 11.5px); font-weight: 700;
+    letter-spacing: 0.13em; text-transform: uppercase; color: var(--c1);
+    margin-bottom: 6px;
   }
+  .hdr-title { display: flex; align-items: center; gap: 6px; }
+  .hdr-dot {
+    width: 6px; height: 6px; border-radius: 50%;
+    background: var(--c1); box-shadow: 0 0 8px var(--c1);
+  }
+
   .badge {
-    font-size: 10px; padding: 2px 6px; border-radius: 999px;
-    background: rgba(56,189,248,0.14); color: var(--c1); font-weight: 600;
-    letter-spacing: 0.03em;
+    font-size: 9.5px; font-weight: 700; letter-spacing: 0.08em;
+    padding: 2px 7px; border-radius: 4px;
+    background: rgba(56, 189, 248, 0.14); color: var(--c1);
+    border: 1px solid rgba(56, 189, 248, 0.34);
+    text-transform: uppercase;
   }
-  .badge.warn { background: rgba(245,158,11,0.18); color: #fbbf24; }
-  .badge.hot { background: rgba(239,68,68,0.22); color: #f87171; }
+  .badge.warn { background: rgba(245, 158, 11, 0.16); color: var(--warn); border-color: rgba(245, 158, 11, 0.42); }
+  .badge.hot  { background: rgba(244, 63, 94, 0.20); color: var(--hot);  border-color: rgba(244, 63, 94, 0.48); }
 
-  .gauge-wrap { display: flex; align-items: center; gap: 12px; }
-  svg.radial { width: 58px; height: 58px; flex-shrink: 0; }
-  .radial-track { fill: none; stroke: rgba(148,163,184,0.16); stroke-width: 6; }
-  .radial-arc {
-    fill: none; stroke: var(--c1); stroke-width: 6; stroke-linecap: round;
-    transform: rotate(-90deg); transform-origin: 50% 50%;
-    transition: stroke-dashoffset 0.35s ease, stroke 0.35s ease;
+  /* Top Identity & Clock Bar */
+  .brand-title {
+    font-size: clamp(13px, 1.15vw, 17px); font-weight: 800; letter-spacing: 0.14em;
+    background: linear-gradient(90deg, #fff, var(--c1));
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent;
   }
-  .radial-txt {
-    fill: var(--text-main); font-size: 13px; font-weight: 700;
-    text-anchor: middle; dominant-baseline: central;
+  .online-pill {
+    display: inline-flex; align-items: center; gap: 5px;
+    font-size: 9.5px; font-weight: 700; letter-spacing: 0.1em; color: #34d399;
+  }
+  .online-dot {
+    width: 7px; height: 7px; border-radius: 50%; background: #34d399;
+    box-shadow: 0 0 9px #34d399; animation: pulseDot 2s infinite;
+  }
+  @keyframes pulseDot { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+
+  .clock-center {
+    text-align: center;
+    display: flex; flex-direction: column; justify-content: center; align-items: center;
+    padding: clamp(6px, 0.7vw, 10px) 16px;
+  }
+  .clock-top-row {
+    display: flex; align-items: baseline; justify-content: center; gap: 16px;
+  }
+  .clock-time {
+    font-size: clamp(20px, 2.05vw, 31px); font-weight: 800;
+    letter-spacing: 0.06em; line-height: 1.02; color: #fff;
+    text-shadow: 0 0 18px rgba(56, 189, 248, 0.4);
+  }
+  .clock-date {
+    font-size: clamp(10px, 0.8vw, 12px); letter-spacing: 0.12em;
+    color: var(--c1); font-weight: 600;
+  }
+  .hw-identity-strip {
+    margin-top: 4px;
+    padding-top: 4px;
+    border-top: 1px solid rgba(148, 163, 184, 0.18);
+    font-size: clamp(9.5px, 0.74vw, 11px);
+    color: var(--text-dim);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%;
+  }
+  .hw-identity-strip b { color: var(--text-main); font-weight: 600; }
+
+  /* Key-Value & Specs */
+  .sub-rows { display: flex; flex-direction: column; gap: 3px; }
+  .kv {
+    display: flex; justify-content: space-between; align-items: center;
+    font-size: clamp(10px, 0.78vw, 11.5px); gap: 8px;
+  }
+  .kv span:first-child { color: var(--text-dim); white-space: nowrap; }
+  .kv span:last-child { color: var(--text-main); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  /* Segmented AIDA64 Radial Gauge */
+  .gauge-hero-row {
+    display: flex; align-items: center; gap: 11px; margin-bottom: 6px;
+  }
+  .radial-box {
+    position: relative; width: clamp(66px, 5.4vw, 84px); height: clamp(66px, 5.4vw, 84px); flex-shrink: 0;
+  }
+  .radial-box svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+  .radial-track { fill: none; stroke: rgba(148, 163, 184, 0.14); stroke-width: 7; }
+  .radial-ticks {
+    fill: none; stroke: rgba(148, 163, 184, 0.30); stroke-width: 10;
+    stroke-dasharray: 2 5.4;
+  }
+  .radial-fill {
+    fill: none; stroke: var(--c1); stroke-width: 7; stroke-linecap: round;
+    stroke-dasharray: 213.6; stroke-dashoffset: 213.6;
+    transition: stroke-dashoffset 0.32s ease, stroke 0.3s ease;
+    filter: drop-shadow(0 0 6px var(--c1));
+  }
+  .radial-fill.sec {
+    stroke: var(--c2);
+    filter: drop-shadow(0 0 6px var(--c2));
+  }
+  .radial-center {
+    position: absolute; inset: 0;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+  }
+  .radial-val { font-size: clamp(14px, 1.25vw, 19px); font-weight: 800; color: #fff; line-height: 1; }
+  .radial-lbl { font-size: 8.5px; letter-spacing: 0.1em; color: var(--text-dim); margin-top: 2px; }
+
+  .mini-radial-pair { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+  .mini-radial {
+    position: relative; width: 52px; height: 52px; flex-shrink: 0;
+  }
+  .mini-radial svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+  .mini-radial .radial-val { font-size: 12px; }
+
+  .metric-big { font-size: clamp(14px, 1.18vw, 18px); font-weight: 700; color: #fff; line-height: 1.12; }
+  .metric-sub { font-size: clamp(9.5px, 0.74vw, 11px); color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  /* Per-Core Equalizer Grid */
+  .core-grid {
+    display: grid; gap: 3px; margin: 6px 0;
+  }
+  .core-col {
+    display: flex; flex-direction: column; align-items: center; gap: 2px;
+  }
+  .core-bar-bg {
+    width: 100%; height: 22px; background: rgba(148, 163, 184, 0.12);
+    border-radius: 3px; position: relative; overflow: hidden;
+  }
+  .core-bar-fill {
+    position: absolute; bottom: 0; left: 0; right: 0;
+    background: linear-gradient(180deg, var(--c1), var(--c2));
+    border-radius: 2px; transition: height 0.28s ease;
+  }
+  .core-lbl { font-size: 8px; color: var(--text-mute); }
+
+  /* Section Divider & History Graph */
+  .sect-div {
+    display: flex; justify-content: space-between; align-items: center;
+    margin-top: 6px; padding-top: 5px;
+    border-top: 1px solid rgba(148, 163, 184, 0.14);
+    font-size: 9.5px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-dim);
+  }
+  canvas.spark {
+    width: 100%; height: 34px; display: block; margin-top: 4px;
+    border-radius: 4px; background: rgba(2, 6, 16, 0.45);
   }
 
-  .stat-col { flex: 1; min-width: 112px; }
-  .stat-big { font-size: 18px; font-weight: 700; line-height: 1.15; }
-  .stat-sub { font-size: 11px; color: var(--text-dim); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 170px; }
-
-  .sub-rows { margin-top: 7px; display: flex; flex-direction: column; gap: 4px; font-size: 11px; }
-  .kv { display: flex; justify-content: space-between; gap: 8px; }
-  .kv span:first-child { color: var(--text-dim); }
-  .kv span:last-child { font-variant-numeric: tabular-nums; font-weight: 600; }
-
-  .cores-grid {
-    display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; margin-top: 7px; height: 22px; align-items: end;
+  /* VRAM / Segmented Horizontal Progress */
+  .seg-bar {
+    height: 7px; border-radius: 4px; background: rgba(148, 163, 184, 0.14);
+    overflow: hidden; margin-top: 3px;
   }
-  .core-bar-bg { height: 100%; background: rgba(148,163,184,0.14); border-radius: 3px; overflow: hidden; display: flex; align-items: flex-end; }
-  .core-bar-fill { width: 100%; background: linear-gradient(180deg, var(--c1), var(--c2)); border-radius: 3px; transition: height 0.35s ease; }
+  .seg-fill {
+    height: 100%; border-radius: 4px;
+    background: linear-gradient(90deg, var(--c1), var(--c2));
+    transition: width 0.35s ease;
+  }
 
-  .ram-tank-wrap { display: flex; gap: 11px; align-items: center; }
+  /* Center Reactor Targeting Brackets */
+  #reactor-stage {
+    position: relative; height: 100%;
+    display: flex; flex-direction: column; justify-content: space-between; align-items: center;
+    pointer-events: none;
+  }
+  .stage-caption {
+    font-size: clamp(9.5px, 0.78vw, 11.5px); letter-spacing: 0.18em; text-transform: uppercase;
+    color: rgba(226, 232, 240, 0.62);
+    padding: 3px 14px;
+    border-bottom: 1px solid rgba(56, 189, 248, 0.25);
+    text-shadow: 0 0 12px rgba(56, 189, 248, 0.35);
+  }
+  .stage-bottom-tag {
+    font-size: 9.5px; letter-spacing: 0.16em; text-transform: uppercase;
+    color: rgba(148, 163, 184, 0.75);
+    background: rgba(4, 10, 22, 0.55);
+    padding: 3px 12px; border-radius: 99px;
+    border: 1px solid rgba(56, 189, 248, 0.24);
+  }
+
+  /* Lower Row Details */
+  .ram-wrap { display: flex; gap: 10px; align-items: stretch; }
   .ram-tank {
-    width: 24px; height: 64px; border-radius: 8px; border: 1px solid rgba(56,189,248,0.45);
-    background: rgba(15,23,42,0.75); overflow: hidden; position: relative; flex-shrink: 0;
+    width: 22px; min-height: 70px; border-radius: 6px;
+    border: 1px solid rgba(56, 189, 248, 0.42);
+    background: rgba(6, 14, 30, 0.75); position: relative; overflow: hidden; flex-shrink: 0;
   }
   .ram-liquid {
     position: absolute; bottom: 0; left: 0; right: 0;
     background: linear-gradient(180deg, var(--c1), var(--c2));
-    transition: height 0.45s ease;
+    box-shadow: 0 0 14px var(--c1); transition: height 0.4s ease;
   }
 
-  #net-graph { width: 100%; height: 36px; display: block; margin-top: 5px; }
-
-  .disk-bar {
-    height: 6px; border-radius: 999px; background: rgba(148,163,184,0.16); overflow: hidden; margin-top: 3px;
+  /* Network Center Deck */
+  .net-deck {
+    display: grid; grid-template-columns: auto 1fr auto; gap: 12px; align-items: center;
   }
-  .disk-fill { height: 100%; background: linear-gradient(90deg, var(--c1), var(--c2)); border-radius: 999px; transition: width 0.5s ease; }
+  .net-stat { display: flex; flex-direction: column; min-width: 82px; }
+  .net-dir { font-size: 9.5px; letter-spacing: 0.1em; color: var(--text-dim); text-transform: uppercase; }
+  .net-spd { font-size: clamp(13px, 1.15vw, 17px); font-weight: 800; }
 
-  .clock-panel { text-align: right; min-width: 215px; }
-  .clock-time { font-size: 28px; font-weight: 700; letter-spacing: 0.02em; font-variant-numeric: tabular-nums; line-height: 1.05; }
-  .clock-date { font-size: 12px; color: var(--c1); margin-top: 2px; font-weight: 500; }
-  .scene-tag {
-    margin-top: 6px; display: inline-flex; align-items: center; gap: 6px;
-    font-size: 10px; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.08em;
+  /* Storage Drive Grid */
+  .drive-grid {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(105px, 1fr)); gap: 6px; margin-top: 4px;
   }
-  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+  .drive-tile {
+    padding: 5px 7px; border-radius: 6px;
+    background: rgba(10, 20, 42, 0.65);
+    border: 1px solid rgba(56, 189, 248, 0.18);
+  }
+  .drive-hdr { display: flex; justify-content: space-between; font-size: 10.5px; font-weight: 700; color: #fff; }
+  .drive-sub { font-size: 9.5px; color: var(--text-dim); margin-top: 2px; }
+
+  #webgl-error {
+    display: none; position: fixed; inset: 0; z-index: 99;
+    align-items: center; justify-content: center;
+    background: #040814; color: #f8fafc; font-size: 16px;
+  }
 </style>
 </head>
 <body data-hud="tactical">
+
 <canvas id="gl-canvas"></canvas>
-<div id="webgl-error">WebGL 3D context could not initialize on this GPU/driver. Switch Render Mode to Software or Low-Resource in Settings.</div>
+<div id="hud-vignette"></div>
+<div id="webgl-error">WebGL hardware/software context unavailable on this display driver.</div>
 
 <div id="hud">
-  <div class="hud-top">
-    <div class="hud-col">
-      <!-- CPU -->
-      <div class="panel" id="card-cpu">
-        <div class="hdr-row"><span>CPU Reactor</span><span class="badge" id="cpu-badge">AWAITING</span></div>
-        <div class="gauge-wrap">
-          <svg class="radial" viewBox="0 0 64 64">
-            <circle class="radial-track" cx="32" cy="32" r="26" />
-            <circle class="radial-arc" id="cpu-arc" cx="32" cy="32" r="26" stroke-dasharray="163.36" stroke-dashoffset="163.36" />
-            <text class="radial-txt" id="cpu-pct" x="32" y="32">--%</text>
-          </svg>
-          <div class="stat-col">
-            <div class="stat-big" id="cpu-freq">N/A</div>
-            <div class="stat-sub" id="cpu-name">Detecting processor...</div>
-          </div>
-        </div>
-        <div class="cores-grid" id="cpu-cores"></div>
-        <div class="sub-rows">
-          <div class="kv"><span>Temp / Threads</span><span id="cpu-extra">N/A</span></div>
-        </div>
+  <!-- TOP ROW: SYSTEM IDENTITY + LIVE CLOCK/HARDWARE SPEC + HEALTH/SESSION -->
+  <div class="row-top">
+    <div class="panel wing-left" id="card-identity">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+        <span class="brand-title">NOVA // REACTOR</span>
+        <span class="online-pill"><span class="online-dot"></span>ONLINE</span>
       </div>
-
-      <!-- GPU -->
-      <div class="panel" id="card-gpu">
-        <div class="hdr-row"><span>GPU Core</span><span class="badge" id="gpu-badge">HW</span></div>
-        <div class="gauge-wrap">
-          <svg class="radial" viewBox="0 0 64 64">
-            <circle class="radial-track" cx="32" cy="32" r="26" />
-            <circle class="radial-arc" id="gpu-arc" cx="32" cy="32" r="26" stroke-dasharray="163.36" stroke-dashoffset="163.36" />
-            <text class="radial-txt" id="gpu-pct" x="32" y="32">N/A</text>
-          </svg>
-          <div class="stat-col">
-            <div class="stat-big" id="gpu-temp">N/A</div>
-            <div class="stat-sub" id="gpu-name">Detecting GPU...</div>
-          </div>
-        </div>
-        <div class="sub-rows">
-          <div class="kv"><span>VRAM Used</span><span id="gpu-vram">N/A</span></div>
-          <div class="kv"><span>Clock / Driver</span><span id="gpu-clk">N/A</span></div>
-        </div>
-      </div>
-
-      <!-- RAM -->
-      <div class="panel" id="card-ram">
-        <div class="hdr-row"><span>RAM Reservoir</span><span class="badge" id="ram-pct">--%</span></div>
-        <div class="ram-tank-wrap">
-          <div class="ram-tank"><div class="ram-liquid" id="ram-liquid" style="height:0%"></div></div>
-          <div class="stat-col">
-            <div class="stat-big" id="ram-used">-- GB</div>
-            <div class="stat-sub" id="ram-avail">Avail: -- GB</div>
-            <div class="sub-rows">
-              <div class="kv"><span>Cached</span><span id="ram-cache">N/A</span></div>
-              <div class="kv"><span>Swap</span><span id="ram-swap">N/A</span></div>
-            </div>
-          </div>
-        </div>
+      <div class="sub-rows">
+        <div class="kv"><span>Operating System</span><span id="id-os">Detecting...</span></div>
+        <div class="kv"><span>Host / Session</span><span id="id-host">--</span></div>
       </div>
     </div>
 
-    <div class="hud-col hud-right">
-      <!-- Clock & Health -->
-      <div class="panel clock-panel" id="card-clock">
+    <div class="panel clock-center" id="card-clock">
+      <div class="clock-top-row">
         <div class="clock-time" id="clock-time">00:00:00</div>
-        <div class="clock-date" id="clock-date">NOVA TELEMETRY ENGINE</div>
-        <div class="sub-rows">
-          <div class="kv"><span>OS / Uptime</span><span id="sys-uptime">--</span></div>
-          <div class="kv"><span>Power / FPS</span><span id="sys-power">AC · 30 FPS</span></div>
+        <div style="text-align:left;">
+          <div class="clock-date" id="clock-date">NOVA TELEMETRY ENGINE</div>
+          <div class="metric-sub" id="clock-uptime">Boot Uptime: --</div>
         </div>
-        <div class="scene-tag"><span class="dot"></span><span id="scene-label">01. Reactor Core</span></div>
+      </div>
+      <div class="hw-identity-strip" id="hw-spec-bar">
+        <b>CPU</b> -- · <b>GPU</b> -- · <b>RAM</b> -- · <b>DISPLAY</b> --
+      </div>
+    </div>
+
+    <div class="panel wing-right" id="card-health">
+      <div class="hdr-row" style="margin-bottom:4px;">
+        <span class="hdr-title">SYSTEM TELEMETRY</span>
+        <span class="badge" id="health-badge">NOMINAL</span>
+      </div>
+      <div class="sub-rows">
+        <div class="kv"><span>Power / Battery</span><span id="sys-power">AC Connected</span></div>
+        <div class="kv"><span>Environment / FPS</span><span id="sys-fps">BALANCED · 30 FPS</span></div>
       </div>
     </div>
   </div>
 
-  <div class="hud-bottom">
-    <div class="hud-col">
-      <!-- Network -->
-      <div class="panel" id="card-net" style="min-width:235px;">
-        <div class="hdr-row"><span>Network Stream</span><span class="badge" id="net-ifaces">OFFLINE</span></div>
-        <div class="sub-rows" style="margin-top:0;">
-          <div class="kv"><span>Download (RX)</span><span id="net-rx" style="color:var(--c1)">0 B/s</span></div>
-          <div class="kv"><span>Upload (TX)</span><span id="net-tx" style="color:var(--c2)">0 B/s</span></div>
-          <div class="kv"><span>TCP / Total</span><span id="net-extra">N/A</span></div>
+  <!-- MIDDLE TRIAD: CPU WING | OPEN 3D REACTOR STAGE | GPU WING -->
+  <div class="row-mid">
+    <!-- LEFT WING: CPU -->
+    <div class="panel wing-left" id="card-cpu">
+      <div class="hdr-row">
+        <span class="hdr-title"><span class="hdr-dot"></span>CPU TELEMETRY</span>
+        <span class="badge" id="cpu-badge">NOMINAL</span>
+      </div>
+      <div class="gauge-hero-row">
+        <div class="radial-box">
+          <svg viewBox="0 0 80 80">
+            <circle class="radial-ticks" cx="40" cy="40" r="34"></circle>
+            <circle class="radial-track" cx="40" cy="40" r="34"></circle>
+            <circle class="radial-fill" id="cpu-arc" cx="40" cy="40" r="34"></circle>
+          </svg>
+          <div class="radial-center">
+            <div class="radial-val" id="cpu-pct">0%</div>
+            <div class="radial-lbl">LOAD</div>
+          </div>
         </div>
-        <canvas id="net-graph" width="210" height="36"></canvas>
+        <div style="min-width:0;flex:1;">
+          <div class="metric-big" id="cpu-freq">-- MHz</div>
+          <div class="metric-sub" id="cpu-name">Detecting CPU...</div>
+          <div class="metric-sub" id="cpu-temp-thr" style="margin-top:3px;">Temp N/A · -- thr</div>
+          <div class="metric-sub" id="cpu-load-ctx">Load N/A</div>
+        </div>
       </div>
 
-      <!-- Storage -->
-      <div class="panel" id="card-storage" style="min-width:225px;">
-        <div class="hdr-row"><span>Storage Matrix</span><span class="badge" id="disk-io">I/O 0 KB/s</span></div>
-        <div class="sub-rows" id="storage-list" style="margin-top:2px;"></div>
+      <div class="core-grid detail-only" id="cpu-cores"></div>
+
+      <div class="detail-only">
+        <div class="sect-div"><span>CPU History</span><span id="cpu-hist-win">1m</span></div>
+        <canvas class="spark" id="cpu-spark" width="240" height="34"></canvas>
+      </div>
+
+      <div class="detail-only" id="box-procs-cpu">
+        <div class="sect-div"><span>Top CPU Consumers</span><span id="proc-count">--</span></div>
+        <div class="sub-rows" id="proc-list-cpu" style="margin-top:3px;"></div>
       </div>
     </div>
 
-    <div class="hud-col hud-right">
-      <!-- Top Processes -->
-      <div class="panel" id="card-procs" style="min-width:235px;">
-        <div class="hdr-row"><span>Active Processes</span><span class="badge" id="proc-count">--</span></div>
-        <div class="sub-rows" id="proc-list" style="margin-top:2px;"></div>
+    <!-- CENTER STAGE: 3D REACTOR FRAMING BRACKETS (TRANSPARENT OPEN VIEWPORT) -->
+    <div id="reactor-stage">
+      <div class="stage-caption" id="scene-label">01. REACTOR CORE // LIVE HARDWARE ENERGY</div>
+    </div>
+
+    <!-- RIGHT WING: GPU & THERMAL -->
+    <div class="panel wing-right" id="card-gpu">
+      <div class="hdr-row">
+        <span class="hdr-title"><span class="hdr-dot" style="background:var(--c2);box-shadow:0 0 8px var(--c2)"></span>GPU TELEMETRY</span>
+        <span class="badge" id="gpu-badge">INIT</span>
+      </div>
+      <div class="mini-radial-pair">
+        <div class="radial-box">
+          <svg viewBox="0 0 80 80">
+            <circle class="radial-ticks" cx="40" cy="40" r="34"></circle>
+            <circle class="radial-track" cx="40" cy="40" r="34"></circle>
+            <circle class="radial-fill sec" id="gpu-arc" cx="40" cy="40" r="34"></circle>
+          </svg>
+          <div class="radial-center">
+            <div class="radial-val" id="gpu-pct">N/A</div>
+            <div class="radial-lbl">3D CORE</div>
+          </div>
+        </div>
+        <div class="mini-radial">
+          <svg viewBox="0 0 80 80">
+            <circle class="radial-track" cx="40" cy="40" r="34"></circle>
+            <circle class="radial-fill" id="gpu-temp-arc" cx="40" cy="40" r="34"></circle>
+          </svg>
+          <div class="radial-center">
+            <div class="radial-val" id="gpu-temp-dial">--</div>
+            <div class="radial-lbl">TEMP</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="metric-sub" id="gpu-name" style="color:#fff;font-weight:600;margin-bottom:4px;">Detecting GPU...</div>
+      <div class="sub-rows">
+        <div class="kv"><span>Driver / Fan</span><span id="gpu-drv-fan">N/A</span></div>
+        <div class="kv"><span>Core / Mem Clk</span><span id="gpu-clk">N/A</span></div>
+        <div class="kv"><span>VRAM Used</span><span id="gpu-vram">N/A</span></div>
+      </div>
+      <div class="seg-bar"><div class="seg-fill" id="gpu-vram-bar" style="width:0%"></div></div>
+
+      <div class="detail-only">
+        <div class="sect-div"><span>GPU Thermal & VRAM History</span><span id="gpu-hist-win">1m</span></div>
+        <canvas class="spark" id="gpu-spark" width="240" height="34"></canvas>
       </div>
     </div>
+  </div>
+
+  <!-- LOWER TRIAD: MEMORY RESERVOIR | NETWORK STREAM | STORAGE MATRIX -->
+  <div class="row-low">
+    <!-- LOWER LEFT: RAM -->
+    <div class="panel wing-left" id="card-ram">
+      <div class="hdr-row">
+        <span class="hdr-title">MEMORY RESERVOIR</span>
+        <span class="badge" id="ram-badge">0%</span>
+      </div>
+      <div class="ram-wrap">
+        <div class="ram-tank"><div class="ram-liquid" id="ram-liquid" style="height:10%"></div></div>
+        <div style="flex:1;min-width:0;">
+          <div class="metric-big" id="ram-used">0.0 / 0.0 GB</div>
+          <div class="sub-rows" style="margin-top:3px;">
+            <div class="kv"><span>Available</span><span id="ram-avail">--</span></div>
+            <div class="kv"><span>Cached / Swap</span><span id="ram-cache-swap">N/A</span></div>
+            <div class="kv"><span>Pressure</span><span id="ram-press">Normal</span></div>
+          </div>
+        </div>
+      </div>
+      <div class="detail-only">
+        <canvas class="spark" id="ram-spark" width="260" height="28" style="height:26px;"></canvas>
+        <div class="sub-rows" id="proc-list-ram" style="margin-top:4px;"></div>
+      </div>
+    </div>
+
+    <!-- BOTTOM CENTER: NETWORK STREAM -->
+    <div class="panel" id="card-net">
+      <div class="hdr-row" style="margin-bottom:4px;">
+        <span class="hdr-title">NETWORK STREAM</span>
+        <span class="badge" id="net-ifaces">ONLINE</span>
+      </div>
+      <div class="net-deck">
+        <div class="net-stat">
+          <span class="net-dir">▼ Download</span>
+          <span class="net-spd" id="net-rx" style="color:var(--c1)">0 B/s</span>
+        </div>
+        <canvas class="spark" id="net-graph" width="240" height="36" style="margin:0;height:36px;"></canvas>
+        <div class="net-stat" style="text-align:right;">
+          <span class="net-dir">▲ Upload</span>
+          <span class="net-spd" id="net-tx" style="color:var(--c2)">0 B/s</span>
+        </div>
+      </div>
+      <div class="kv detail-only" style="margin-top:4px;">
+        <span>Traffic & Links</span><span id="net-extra">N/A</span>
+      </div>
+    </div>
+
+    <!-- LOWER RIGHT: STORAGE MATRIX -->
+    <div class="panel wing-right" id="card-storage">
+      <div class="hdr-row" style="margin-bottom:2px;">
+        <span class="hdr-title">STORAGE MATRIX</span>
+        <span class="badge" id="disk-io">R 0 · W 0</span>
+      </div>
+      <div class="drive-grid" id="storage-list"></div>
+    </div>
+  </div>
+
+  <!-- BOTTOM TELEMETRY FOOTER STRIP -->
+  <div class="row-footer" id="card-footer">
+    <div class="foot-item"><span>DISPLAY</span><span class="foot-val" id="foot-disp">Auto</span></div>
+    <div class="foot-item"><span>SESSION</span><span class="foot-val" id="foot-sess">--</span></div>
+    <div class="foot-item"><span>POWER</span><span class="foot-val" id="foot-pwr">AC</span></div>
+    <div class="foot-item"><span>PROCS</span><span class="foot-val" id="foot-procs">--</span></div>
+    <div class="foot-item"><span>DISK I/O</span><span class="foot-val" id="foot-io">0 B/s</span></div>
+    <div class="foot-item"><span>PRESET</span><span class="foot-val" id="foot-preset">NOVA Default</span></div>
   </div>
 </div>
 
@@ -261,19 +554,21 @@
   "use strict";
 
   // ---------------------------------------------------------------------------
-  // 1. State & Property Configuration (Synced with LivelyProperties.json)
+  // 1. State, Visual Presets & Property Sync (LivelyProperties.json)
   // ---------------------------------------------------------------------------
   const ENV_NAMES = [
     "Reactor Core", "Cyberpunk City", "Space Command", "Digital Matrix",
     "Mechanical Universe", "Network Universe", "Glass Hardware", "Dark Matter"
   ];
   const PALETTES = [
-    { c1: "#38bdf8", c2: "#a855f7", bg: 0x040814 }, // Reactor Cyan
-    { c1: "#22d3ee", c2: "#ec4899", bg: 0x070412 }, // Cyber Neon
-    { c1: "#10b981", c2: "#34d399", bg: 0x020c08 }, // Matrix Bio
-    { c1: "#8b5cf6", c2: "#ec4899", bg: 0x070514 }, // Quantum Violet
-    { c1: "#f59e0b", c2: "#ef4444", bg: 0x100703 }, // Thermal Amber
-    { c1: "#f43f5e", c2: "#fb923c", bg: 0x120308 }, // Crimson Surge
+    { name: "NOVA Default",     c1: "#38bdf8", c2: "#a855f7", bg: 0x040814 },
+    { name: "Cyan Reactor",     c1: "#06b6d4", c2: "#3b82f6", bg: 0x020b14 },
+    { name: "Blue Plasma",      c1: "#3b82f6", c2: "#38bdf8", bg: 0x030816 },
+    { name: "Purple Core",      c1: "#8b5cf6", c2: "#ec4899", bg: 0x070414 },
+    { name: "Emerald Energy",   c1: "#10b981", c2: "#34d399", bg: 0x020d08 },
+    { name: "Red Alert",        c1: "#f43f5e", c2: "#f59e0b", bg: 0x130408 },
+    { name: "Minimal Dark",     c1: "#94a3b8", c2: "#38bdf8", bg: 0x030508 },
+    { name: "Ultra Cinematic",  c1: "#38bdf8", c2: "#f59e0b", bg: 0x050812 },
   ];
   const PERF_PROFILES = [
     { label: "ULTRA", fps: 60, dpr: 1.5, particles: 1400 },
@@ -283,10 +578,16 @@
     { label: "ECO", fps: 15, dpr: 0.55, particles: 110 },
   ];
   const HUD_MODES = ["minimal", "tactical", "glass", "circular", "hidden"];
+  const HIST_WINDOWS = [
+    { label: "30s", maxPts: 30 },
+    { label: "1m",  maxPts: 60 },
+    { label: "5m",  maxPts: 300 },
+    { label: "15m", maxPts: 900 },
+  ];
 
   const props = {
     environment: 0,
-    perfProfile: 2, // Balanced GT-730 safe default
+    perfProfile: 2, // GT-730 safe Balanced default
     cameraMode: 0,
     colorPalette: 0,
     lightingMode: 1,
@@ -295,11 +596,16 @@
     weatherEffect: 0,
     primaryColor: "#38BDF8",
     secondaryColor: "#A855F7",
+    energyIntensity: 1.0,
     animSpeed: 1.0,
     particleDensity: 0.8,
     cameraSensitivity: 1.0,
     hudStyle: 1,
+    historyWindow: 1,
+    tempUnit: 0,
     hudScale: 1.0,
+    hudOpacity: 0.82,
+    showIdentity: true,
     showCpu: true,
     showGpu: true,
     showRam: true,
@@ -309,107 +615,243 @@
     showClock: true,
   };
 
-  // Real telemetry state (strictly NO invented numbers!)
+  // Bounded historical telemetry ring buffer (up to 900 ticks = 15m)
+  const MAX_HIST = 900;
   const tel = {
     hasData: false,
-    cpuPct: 0,
-    cpuFreq: null,
-    cpuTemp: null,
-    cpuName: "Awaiting CPU telemetry...",
-    perCore: [],
-    threads: null,
-    procsTotal: null,
-    uptimeSec: null,
-    gpuName: "Awaiting GPU telemetry...",
-    gpuPct: null,
-    gpuTemp: null,
-    gpuVramUsed: null,
-    gpuVramTot: null,
-    gpuClock: null,
-    gpuDriver: null,
-    ramPct: 0,
-    ramUsedMb: 0,
-    ramTotMb: 0,
-    ramAvailMb: 0,
-    ramCacheMb: null,
-    ramSwapUsedMb: null,
-    ramSwapTotMb: null,
-    netDownBps: 0,
-    netUpBps: 0,
-    netTotalDown: 0,
-    netTotalUp: 0,
-    netIfaces: [],
-    netTcp: null,
-    diskReadBps: 0,
-    diskWriteBps: 0,
-    volumes: [],
-    topProcs: [],
-    onBattery: false,
-    batteryPct: null,
-    osName: "",
-    rxHistory: new Array(36).fill(0),
-    txHistory: new Array(36).fill(0),
+    cpuPct: 0, cpuFreq: null, cpuTemp: null, cpuName: "Detecting CPU...",
+    cpuCores: null, perCore: [], threads: null, loadAvg: null, uptimeSec: null,
+    gpuName: "Detecting GPU...", gpuPct: null, gpuTemp: null,
+    gpuVramUsed: null, gpuVramTot: null, gpuClock: null, gpuMemClock: null,
+    gpuFanPct: null, gpuDriver: null,
+    ramPct: 0, ramUsedMb: 0, ramTotMb: 0, ramAvailMb: 0,
+    ramCacheMb: null, ramSwapUsedMb: null, ramSwapTotMb: null, ramPressure: null,
+    netDownBps: 0, netUpBps: 0, netTotalDown: 0, netTotalUp: 0, netIfaces: [], netTcp: null,
+    diskReadBps: 0, diskWriteBps: 0, volumes: [],
+    topCpu: [], topRam: [], procsTotal: null,
+    onBattery: false, batteryPct: null,
+    osName: "", hostname: "", userName: "", desktopEnv: "", sessionType: "", displayInfo: "Auto",
+    histCpu: [], histGpu: [], histRam: [], histRx: [], histTx: [],
+    rxHistory: new Array(40).fill(0),
+    txHistory: new Array(40).fill(0),
     actualFps: 30,
   };
 
   // ---------------------------------------------------------------------------
-  // 2. Three.js Renderer, Camera & Lighting Setup
+  // 2. Three.js Renderer, Procedural Textures, Camera & Cinematic Lighting
   // ---------------------------------------------------------------------------
   const canvas = document.getElementById("gl-canvas");
   let renderer, scene, camera;
   try {
     renderer = new THREE.WebGLRenderer({
       canvas,
-      antialias: false, // MSAA off preserves GT-730 fill-rate
+      antialias: false,
       powerPreference: "high-performance",
       alpha: false,
     });
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.18;
   } catch (e) {
     document.getElementById("webgl-error").style.display = "flex";
     throw e;
   }
 
   scene = new THREE.Scene();
-  scene.fog = new THREE.FogExp2(0x040814, 0.042);
+  scene.fog = new THREE.FogExp2(0x040814, 0.032);
 
-  camera = new THREE.PerspectiveCamera(54, window.innerWidth / Math.max(1, window.innerHeight), 0.1, 180);
-  camera.position.set(0, 2.6, 11.5);
+  camera = new THREE.PerspectiveCamera(50, window.innerWidth / Math.max(1, window.innerHeight), 0.1, 180);
+  camera.position.set(0, 2.0, 12.2);
 
-  const ambientLight = new THREE.AmbientLight(0x88b4e6, 0.55);
+  const ambientLight = new THREE.AmbientLight(0x88b4e6, 0.44);
   scene.add(ambientLight);
-
-  const keyLight = new THREE.PointLight(0x38bdf8, 2.6, 45);
-  keyLight.position.set(0, 4, 4);
+  const hemiLight = new THREE.HemisphereLight(0x60a5fa, 0x050914, 0.68);
+  scene.add(hemiLight);
+  const keyLight = new THREE.PointLight(0x38bdf8, 2.8, 52);
+  keyLight.position.set(0, 4.5, 5.5);
   scene.add(keyLight);
-
-  const rimLight = new THREE.PointLight(0xa855f7, 2.2, 42);
-  rimLight.position.set(-7, 5, -5);
+  const rimLight = new THREE.PointLight(0xa855f7, 2.4, 48);
+  rimLight.position.set(-7.5, 5.2, -5.5);
   scene.add(rimLight);
-
+  const fillLight = new THREE.PointLight(0x38bdf8, 1.35, 36);
+  fillLight.position.set(6.5, -2.5, 4.0);
+  scene.add(fillLight);
   const warmLight = new THREE.PointLight(0xf59e0b, 0.0, 32);
-  warmLight.position.set(6, -2, 3);
+  warmLight.position.set(4.5, 1.2, 3.5);
   scene.add(warmLight);
 
-  // Shared materials rebuilt/updated dynamically when palette/material style changes
+  function createCanvasTex(w, h, drawFn, repeatX = 1, repeatY = 1) {
+    const cv = document.createElement("canvas");
+    cv.width = w; cv.height = h;
+    drawFn(cv.getContext("2d"), w, h);
+    const tex = new THREE.CanvasTexture(cv);
+    if (repeatX !== 1 || repeatY !== 1) {
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(repeatX, repeatY);
+    }
+    tex.needsUpdate = true;
+    return tex;
+  }
+
+  const texSoftGlow = createCanvasTex(256, 256, (ctx, w, h) => {
+    const cx = w * 0.5, cy = h * 0.5;
+    const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, cx);
+    grad.addColorStop(0.0, "rgba(255, 255, 255, 1.0)");
+    grad.addColorStop(0.18, "rgba(255, 255, 255, 0.72)");
+    grad.addColorStop(0.45, "rgba(255, 255, 255, 0.20)");
+    grad.addColorStop(0.75, "rgba(255, 255, 255, 0.04)");
+    grad.addColorStop(1.0, "rgba(255, 255, 255, 0.0)");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+  });
+
+  const texReactorDial = createCanvasTex(512, 512, (ctx, w, h) => {
+    const cx = w / 2, cy = h / 2;
+    ctx.strokeStyle = "rgba(255,255,255,0.85)";
+    for (let i = 0; i < 72; i++) {
+      const a = (i / 72) * Math.PI * 2;
+      const r0 = i % 6 === 0 ? 182 : (i % 3 === 0 ? 196 : 206);
+      ctx.lineWidth = i % 6 === 0 ? 3 : 1.5;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0);
+      ctx.lineTo(cx + Math.cos(a) * 224, cy + Math.sin(a) * 224);
+      ctx.stroke();
+    }
+    [146, 174, 232, 246].forEach((r, idx) => {
+      ctx.lineWidth = idx === 2 ? 2.5 : 1.2;
+      ctx.strokeStyle = idx % 2 === 0 ? "rgba(255,255,255,0.65)" : "rgba(255,255,255,0.32)";
+      ctx.beginPath();
+      if (idx === 1) ctx.setLineDash([18, 10]); else ctx.setLineDash([]);
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.stroke();
+    });
+    ctx.setLineDash([]);
+    ctx.lineWidth = 8;
+    ctx.strokeStyle = "rgba(255,255,255,0.5)";
+    for (let s = 0; s < 6; s++) {
+      const a0 = (s / 6) * Math.PI * 2 + 0.08;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 160, a0, a0 + 0.72);
+      ctx.stroke();
+    }
+  });
+
+  const texSkyscraperWin = createCanvasTex(256, 512, (ctx, w, h) => {
+    ctx.fillStyle = "#080d1a";
+    ctx.fillRect(0, 0, w, h);
+    const cols = 10, rows = 44;
+    const cw = w / cols, ch = h / rows;
+    for (let r = 0; r < rows; r++) {
+      if (r % 9 === 0) {
+        ctx.fillStyle = "rgba(255,255,255,0.18)";
+        ctx.fillRect(0, r * ch + 2, w, 2);
+        continue;
+      }
+      for (let c = 0; c < cols; c++) {
+        const rnd = Math.sin(r * 12.9898 + c * 78.233) * 43758.5453;
+        const frac = rnd - Math.floor(rnd);
+        if (frac > 0.36) {
+          ctx.fillStyle = frac > 0.86 ? "#ffffff" : (frac > 0.62 ? "#bae6fd" : "#38bdf8");
+          ctx.globalAlpha = 0.28 + frac * 0.68;
+          ctx.fillRect(c * cw + 3, r * ch + 2, cw - 6, ch - 4);
+        }
+      }
+    }
+    ctx.globalAlpha = 1.0;
+  });
+
+  const texRadarSweep = createCanvasTex(512, 512, (ctx, w, h) => {
+    const cx = w / 2, cy = h / 2;
+    ctx.strokeStyle = "rgba(255,255,255,0.38)";
+    for (let r = 60; r <= 240; r += 45) {
+      ctx.lineWidth = r === 240 ? 2.5 : 1.2;
+      ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
+    }
+    ctx.lineWidth = 1;
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a) * 35, cy + Math.sin(a) * 35);
+      ctx.lineTo(cx + Math.cos(a) * 244, cy + Math.sin(a) * 244);
+      ctx.stroke();
+    }
+  });
+
+  const texPcbTrace = createCanvasTex(512, 512, (ctx, w, h) => {
+    ctx.fillStyle = "#040812";
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = "rgba(255,255,255,0.55)";
+    ctx.lineWidth = 2;
+    const step = 32;
+    for (let i = 0; i < 64; i++) {
+      let x = ((i * 7) % 16) * step;
+      let y = ((i * 11) % 16) * step;
+      ctx.beginPath(); ctx.moveTo(x, y);
+      for (let s = 0; s < 4; s++) {
+        const dir = (i + s) % 3;
+        if (dir === 0) x = Math.min(w - 16, x + step * 2);
+        else if (dir === 1) y = Math.min(h - 16, y + step * 2);
+        else { x += step; y += step; }
+        ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+      ctx.fillStyle = "#ffffff";
+      ctx.beginPath(); ctx.arc(x, y, 3.2, 0, Math.PI * 2); ctx.fill();
+    }
+  }, 2, 2);
+
+  const texPlanetSurface = createCanvasTex(512, 256, (ctx, w, h) => {
+    const grad = ctx.createLinearGradient(0, 0, 0, h);
+    grad.addColorStop(0, "#0b1a30"); grad.addColorStop(0.5, "#060d1c"); grad.addColorStop(1, "#0b1a30");
+    ctx.fillStyle = grad; ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = "rgba(255,255,255,0.16)"; ctx.lineWidth = 1;
+    for (let x = 0; x <= w; x += 32) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke(); }
+    for (let y = 0; y <= h; y += 32) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }
+    for (let i = 0; i < 420; i++) {
+      const rx = ((Math.sin(i * 41.3) * 0.5 + 0.5) * 0.86 + 0.07) * w;
+      const ry = ((Math.cos(i * 19.7) * 0.5 + 0.5) * 0.72 + 0.14) * h;
+      const cluster = Math.sin(rx * 0.032) * Math.cos(ry * 0.038);
+      if (cluster > 0.08) {
+        ctx.fillStyle = cluster > 0.45 ? "rgba(255,255,255,0.85)" : "rgba(186,230,253,0.45)";
+        ctx.fillRect(rx, ry, 2.5, 2.5);
+      }
+    }
+  });
+
+  function makeGlowSprite(hexOrCol, scale = 4.0, opacity = 0.75) {
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: texSoftGlow, color: hexOrCol, blending: THREE.AdditiveBlending,
+      transparent: true, opacity, depthWrite: false,
+    }));
+    sp.scale.set(scale, scale, 1);
+    return sp;
+  }
+
   const c1 = new THREE.Color(props.primaryColor);
   const c2 = new THREE.Color(props.secondaryColor);
 
   const metalMat = new THREE.MeshStandardMaterial({
-    color: 0x162238, metalness: 0.78, roughness: 0.25, emissive: 0x091628, emissiveIntensity: 0.45,
+    color: 0x162238, metalness: 0.84, roughness: 0.24, emissive: 0x071324, emissiveIntensity: 0.4,
+  });
+  const darkMetalMat = new THREE.MeshStandardMaterial({
+    color: 0x0d1526, metalness: 0.9, roughness: 0.32, emissive: 0x040914, emissiveIntensity: 0.25,
+  });
+  const accentMetalMat = new THREE.MeshStandardMaterial({
+    color: 0xcbd5e1, metalness: 0.92, roughness: 0.18, emissive: 0x1e293b, emissiveIntensity: 0.25,
   });
   const glassMat = new THREE.MeshPhysicalMaterial({
-    color: 0x7dd3fc, transparent: true, opacity: 0.22, roughness: 0.1, metalness: 0.1,
+    color: 0x7dd3fc, transparent: true, opacity: 0.22, roughness: 0.08, metalness: 0.12,
     side: THREE.DoubleSide, depthWrite: false,
   });
-  const glowMat1 = new THREE.MeshBasicMaterial({ color: c1, transparent: true, opacity: 0.85 });
-  const glowMat2 = new THREE.MeshBasicMaterial({ color: c2, transparent: true, opacity: 0.8 });
+  const glowMat1 = new THREE.MeshBasicMaterial({ color: c1, transparent: true, opacity: 0.88 });
+  const glowMat2 = new THREE.MeshBasicMaterial({ color: c2, transparent: true, opacity: 0.84 });
   const wireMat = new THREE.MeshBasicMaterial({ color: c1, wireframe: true, transparent: true, opacity: 0.35 });
 
-  // Custom GLSL Reactor Plasma Shader
   const reactorShaderUniforms = {
     uTime: { value: 0 },
     uCpu: { value: 0.2 },
     uHeat: { value: 0.2 },
+    uIntensity: { value: 1.0 },
     uColorA: { value: c1.clone() },
     uColorB: { value: c2.clone() },
   };
@@ -422,9 +864,9 @@
       varying vec3 vPos;
       void main() {
         vNormal = normalize(normalMatrix * normal);
-        float pulse = sin(position.x * 4.0 + uTime * (1.8 + uCpu * 4.0))
-                    * cos(position.y * 4.0 - uTime * 2.1)
-                    * (0.04 + uCpu * 0.12);
+        float pulse = sin(position.x * 4.5 + uTime * (1.8 + uCpu * 4.5))
+                    * cos(position.y * 4.5 - uTime * 2.2)
+                    * (0.03 + uCpu * 0.09);
         vec3 displaced = position + normal * pulse;
         vPos = (modelViewMatrix * vec4(displaced, 1.0)).xyz;
         gl_Position = projectionMatrix * modelViewMatrix * vec4(displaced, 1.0);
@@ -434,33 +876,113 @@
       uniform float uTime;
       uniform float uCpu;
       uniform float uHeat;
+      uniform float uIntensity;
       uniform vec3 uColorA;
       uniform vec3 uColorB;
       varying vec3 vNormal;
       varying vec3 vPos;
       void main() {
         vec3 viewDir = normalize(-vPos);
-        float fresnel = pow(1.0 - max(0.0, dot(normalize(vNormal), viewDir)), 2.2);
-        float wave = 0.5 + 0.5 * sin(vPos.y * 6.0 - uTime * 3.0);
-        vec3 base = mix(uColorA, uColorB, wave);
-        vec3 hot = mix(base, vec3(1.0, 0.32, 0.18), clamp(uHeat, 0.0, 0.85));
-        float intensity = 0.55 + uCpu * 0.9 + fresnel * 1.1;
-        gl_FragColor = vec4(hot * intensity, 0.95);
+        float fresnel = pow(1.0 - max(0.0, dot(normalize(vNormal), viewDir)), 2.0);
+        float band = 0.5 + 0.5 * sin(vPos.y * 7.0 - uTime * 3.4 + sin(vPos.x * 4.0 + uTime));
+        vec3 base = mix(uColorA, uColorB, band);
+        vec3 hot = mix(base, vec3(1.0, 0.36, 0.18), clamp(uHeat, 0.0, 0.85));
+        vec3 finalCol = mix(hot, vec3(1.0), fresnel * 0.45);
+        float intensity = (0.65 + uCpu * 0.95 + fresnel * 1.25) * uIntensity;
+        gl_FragColor = vec4(finalCol * intensity, 0.96);
       }
     `,
     transparent: true,
   });
 
+  const fresnelShaderMat = new THREE.ShaderMaterial({
+    uniforms: reactorShaderUniforms,
+    vertexShader: `
+      varying vec3 vN;
+      varying vec3 vV;
+      void main() {
+        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+        vN = normalize(normalMatrix * normal);
+        vV = normalize(-mvPos.xyz);
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uColorA;
+      uniform vec3 uColorB;
+      uniform float uCpu;
+      varying vec3 vN;
+      varying vec3 vV;
+      void main() {
+        float rim = pow(1.0 - abs(dot(normalize(vN), normalize(vV))), 2.8);
+        vec3 col = mix(uColorA, uColorB, rim * 0.7);
+        gl_FragColor = vec4(col * (1.2 + uCpu * 0.7), rim * 0.92);
+      }
+    `,
+    blending: THREE.AdditiveBlending,
+    side: THREE.FrontSide,
+    transparent: true,
+    depthWrite: false,
+  });
+
+  const floorShaderMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: reactorShaderUniforms.uTime,
+      uCpu: reactorShaderUniforms.uCpu,
+      uColorA: reactorShaderUniforms.uColorA,
+      uColorB: reactorShaderUniforms.uColorB,
+      uGridAlpha: { value: 0.42 },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      varying vec3 vWorld;
+      void main() {
+        vUv = uv;
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorld = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform float uCpu;
+      uniform vec3 uColorA;
+      uniform vec3 uColorB;
+      uniform float uGridAlpha;
+      varying vec2 vUv;
+      varying vec3 vWorld;
+      void main() {
+        vec2 p = vWorld.xz;
+        float dist = length(p);
+        float fade = smoothstep(24.0, 2.5, dist);
+        vec2 gridFrac = abs(fract(p * 0.65 - 0.5) - 0.5);
+        float line = max(smoothstep(0.038, 0.004, gridFrac.x), smoothstep(0.038, 0.004, gridFrac.y));
+        float ring = smoothstep(0.06, 0.0, abs(fract(dist * 0.25 - uTime * (0.25 + uCpu * 0.4)) - 0.5));
+        vec3 col = mix(uColorA, uColorB, smoothstep(3.0, 14.0, dist)) * (line * 0.55 + ring * 0.65);
+        float alpha = (line * 0.45 + ring * 0.35 + 0.06) * fade * uGridAlpha;
+        gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.85));
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+
   // ---------------------------------------------------------------------------
-  // 3. Background Starfield / Grid + Weather Particles + Click Ripples
+  // 3. Background Atmospheric Floor, Bokeh Particles & Click Ripples
   // ---------------------------------------------------------------------------
   const bgGroup = new THREE.Group();
   scene.add(bgGroup);
 
-  const gridHelper = new THREE.GridHelper(64, 42, 0x38bdf8, 0x132038);
-  gridHelper.position.y = -4.2;
-  gridHelper.material.transparent = true;
-  gridHelper.material.opacity = 0.38;
+  const gridHelper = new THREE.Group();
+  const floorDisc = new THREE.Mesh(new THREE.CircleGeometry(24, 64), floorShaderMat);
+  floorDisc.rotation.x = -Math.PI / 2;
+  floorDisc.position.y = -3.15;
+  const polarRing = new THREE.PolarGridHelper(15, 16, 8, 64, 0x38bdf8, 0x10203a);
+  polarRing.position.y = -3.14;
+  polarRing.material.transparent = true;
+  polarRing.material.opacity = 0.25;
+  gridHelper.add(floorDisc, polarRing);
   bgGroup.add(gridHelper);
 
   const MAX_PARTICLES = 1500;
@@ -470,29 +992,35 @@
     pPos[i * 3] = (Math.random() - 0.5) * 44;
     pPos[i * 3 + 1] = (Math.random() - 0.5) * 26;
     pPos[i * 3 + 2] = (Math.random() - 0.5) * 34 - 4;
-    pVel[i * 3] = (Math.random() - 0.5) * 0.4;
-    pVel[i * 3 + 1] = (Math.random() - 0.5) * 0.4;
-    pVel[i * 3 + 2] = (Math.random() - 0.5) * 0.4;
+    pVel[i * 3] = (Math.random() - 0.5) * 0.42;
+    pVel[i * 3 + 1] = (Math.random() - 0.5) * 0.42;
+    pVel[i * 3 + 2] = (Math.random() - 0.5) * 0.42;
   }
   const pGeo = new THREE.BufferGeometry();
   pGeo.setAttribute("position", new THREE.BufferAttribute(pPos, 3));
-  const pMat = new THREE.PointsMaterial({ color: c1, size: 0.11, transparent: true, opacity: 0.78 });
+  const pMat = new THREE.PointsMaterial({
+    color: c1, map: texSoftGlow, size: 0.26, transparent: true, opacity: 0.85,
+    blending: THREE.AdditiveBlending, depthWrite: false,
+  });
   const particleField = new THREE.Points(pGeo, pMat);
   scene.add(particleField);
 
   const ripples = [];
-  const rippleGeo = new THREE.RingGeometry(0.35, 0.46, 32);
+  const rippleGeo = new THREE.RingGeometry(0.32, 0.48, 36);
   function spawnRipple(nx, ny) {
-    const mat = new THREE.MeshBasicMaterial({ color: c1, side: THREE.DoubleSide, transparent: true, opacity: 0.9 });
+    const mat = new THREE.MeshBasicMaterial({
+      color: c1, side: THREE.DoubleSide, transparent: true, opacity: 0.92,
+      blending: THREE.AdditiveBlending, depthWrite: false,
+    });
     const m = new THREE.Mesh(rippleGeo, mat);
-    m.position.set(nx * 5.0, ny * 3.0, 2.0);
+    m.position.set(nx * 5.0, ny * 3.0, 2.2);
     m.userData = { age: 0 };
     scene.add(m);
     ripples.push(m);
   }
 
   // ---------------------------------------------------------------------------
-  // 4. Eight Distinct Procedural 3D Environments (Switchable Live!)
+  // 4. Eight High-Detail 3D Environments Centered cleanly in Control Room
   // ---------------------------------------------------------------------------
   const envGroups = [];
   function makeGroup(idx) {
@@ -503,315 +1031,724 @@
     return g;
   }
 
-  // --- ENV 0: REACTOR CORE ---
+  // --- ENV 0: REACTOR CORE (Symmetrical Tokamak Stage Centered at 48% Open Window) ---
   const reactorEnv = (() => {
     const g = makeGroup(0);
-    const coreMesh = new THREE.Mesh(new THREE.IcosahedronGeometry(1.55, 4), reactorShaderMat);
-    g.add(coreMesh);
+    const centerAssembly = new THREE.Group();
+    centerAssembly.position.set(0, 0.22, 0);
+    g.add(centerAssembly);
 
-    const ring1 = new THREE.Mesh(new THREE.TorusGeometry(2.55, 0.08, 12, 64), glowMat1);
-    const ring2 = new THREE.Mesh(new THREE.TorusGeometry(3.1, 0.06, 12, 64), glowMat2);
-    const ring3 = new THREE.Mesh(new THREE.TorusGeometry(3.65, 0.05, 12, 64), wireMat);
-    g.add(ring1, ring2, ring3);
+    const innerSun = new THREE.Mesh(new THREE.SphereGeometry(0.56, 24, 24), glowMat1);
+    const coreMesh = new THREE.Mesh(new THREE.TorusKnotGeometry(0.82, 0.20, 84, 14, 2, 3), reactorShaderMat);
+    const coreCage = new THREE.Mesh(new THREE.IcosahedronGeometry(1.28, 2), wireMat);
+    const coreAuraA = makeGlowSprite(c1, 5.8, 0.72);
+    const coreAuraB = makeGlowSprite(c2, 3.2, 0.55);
+    centerAssembly.add(innerSun, coreMesh, coreCage, coreAuraA, coreAuraB);
 
-    // Per-core pillars orbiting core
+    const statorGroup = new THREE.Group();
+    const coilPylonGeo = new THREE.BoxGeometry(0.22, 0.52, 0.40);
+    const coilWrapGeo = new THREE.BoxGeometry(0.26, 0.20, 0.44);
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      const coil = new THREE.Group();
+      coil.position.set(Math.cos(a) * 1.82, Math.sin(a) * 1.82, 0);
+      coil.rotation.z = a + Math.PI / 2;
+      coil.add(new THREE.Mesh(coilPylonGeo, darkMetalMat));
+      coil.add(new THREE.Mesh(coilWrapGeo, i % 3 === 0 ? glowMat2 : glowMat1));
+      statorGroup.add(coil);
+    }
+    centerAssembly.add(statorGroup);
+
+    const holoDial = new THREE.Mesh(
+      new THREE.RingGeometry(1.38, 2.52, 64),
+      new THREE.MeshBasicMaterial({ map: texReactorDial, color: c1, transparent: true, opacity: 0.76, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false })
+    );
+    const ring1 = new THREE.Mesh(new THREE.TorusGeometry(2.18, 0.045, 12, 72), metalMat);
+    const ring2 = new THREE.Mesh(new THREE.TorusGeometry(2.58, 0.036, 10, 72), glowMat2);
+    const ring3 = new THREE.Mesh(new THREE.TorusGeometry(2.98, 0.028, 10, 72), wireMat);
+    for (let c = 0; c < 4; c++) {
+      const ca = (c / 4) * Math.PI * 2;
+      const clamp = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.30, 0.24), accentMetalMat);
+      clamp.position.set(Math.cos(ca) * 2.18, Math.sin(ca) * 2.18, 0);
+      clamp.rotation.z = ca;
+      ring1.add(clamp);
+    }
+    centerAssembly.add(holoDial, ring1, ring2, ring3);
+
+    const arcLines = [];
+    for (let k = 0; k < 3; k++) {
+      const pts = [];
+      for (let p = 0; p <= 20; p++) pts.push(new THREE.Vector3());
+      const geo = new THREE.BufferGeometry().setFromPoints(pts);
+      const ln = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: k === 0 ? 0xffffff : c1, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending }));
+      ln.userData = { seed: k * 2.1 + 1.0 };
+      centerAssembly.add(ln);
+      arcLines.push(ln);
+    }
+
+    // Reactor Chamber Plinth Pedestal
+    const plinth = new THREE.Group();
+    plinth.position.set(0, -2.95, 0);
+    const step1 = new THREE.Mesh(new THREE.CylinderGeometry(3.0, 3.4, 0.22, 48), darkMetalMat);
+    const step2 = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.55, 0.22, 48), metalMat);
+    step2.position.y = 0.2;
+    const plinthGlow = new THREE.Mesh(new THREE.TorusGeometry(2.22, 0.032, 8, 64), glowMat1);
+    plinthGlow.rotation.x = Math.PI / 2;
+    plinthGlow.position.y = 0.31;
+    const floorDial = new THREE.Mesh(
+      new THREE.CircleGeometry(4.0, 64),
+      new THREE.MeshBasicMaterial({ map: texReactorDial, color: c1, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false })
+    );
+    floorDial.rotation.x = -Math.PI / 2;
+    floorDial.position.y = 0.02;
+    plinth.add(step1, step2, plinthGlow, floorDial);
+    g.add(plinth);
+
+    // 14 Per-Core Telemetry Pylons arranged in Rear Arena Amphitheater
     const coreBars = [];
-    const barGeo = new THREE.BoxGeometry(0.24, 1.0, 0.24);
-    for (let i = 0; i < 8; i++) {
-      const a = (i / 8) * Math.PI * 2;
+    const barGeo = new THREE.BoxGeometry(0.15, 1.0, 0.15);
+    for (let i = 0; i < 14; i++) {
+      const a = Math.PI * (0.16 + (i / 13) * 0.68) + Math.PI;
       const m = new THREE.Mesh(barGeo, glowMat1.clone());
-      m.position.set(Math.cos(a) * 4.5, -0.6, Math.sin(a) * 4.5);
+      m.position.set(Math.cos(a) * 3.55, -2.35, Math.sin(a) * 3.55 - 0.35);
+      m.lookAt(0, -2.35, 0);
       g.add(m);
       coreBars.push(m);
     }
 
-    // Glass RAM Liquid Reservoir on Left
+    // Compact Flanking Cryo Tank & Turbine framed neatly inside center stage
     const tankGroup = new THREE.Group();
-    tankGroup.position.set(-5.6, -0.3, 0.6);
-    const shell = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.75, 3.2, 20, 1, true), glassMat);
-    const capTop = new THREE.Mesh(new THREE.TorusGeometry(0.75, 0.05, 8, 28), metalMat);
-    capTop.rotation.x = Math.PI / 2;
-    capTop.position.y = 1.6;
+    tankGroup.position.set(-3.35, -0.35, 0.25);
+    const shell = new THREE.Mesh(new THREE.CylinderGeometry(0.52, 0.52, 2.55, 22, 1, true), glassMat);
+    const innerRod = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 2.45, 10), accentMetalMat);
+    const capTop = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.58, 0.18, 22), metalMat);
+    capTop.position.y = 1.35;
     const capBot = capTop.clone();
-    capBot.position.y = -1.6;
-    const liquid = new THREE.Mesh(new THREE.CylinderGeometry(0.66, 0.66, 3.0, 18), glowMat2);
-    tankGroup.add(shell, capTop, capBot, liquid);
+    capBot.position.y = -1.35;
+    const liquid = new THREE.Mesh(new THREE.CylinderGeometry(0.44, 0.44, 2.35, 20), glowMat2);
+    const meniscus = new THREE.Mesh(new THREE.TorusGeometry(0.45, 0.025, 8, 26), glowMat1);
+    meniscus.rotation.x = Math.PI / 2;
+    const tankGlow = makeGlowSprite(c2, 2.3, 0.40);
+    tankGroup.add(shell, innerRod, capTop, capBot, liquid, meniscus, tankGlow);
+    for (let r = -1; r <= 1; r++) {
+      const tickRing = new THREE.Mesh(new THREE.TorusGeometry(0.54, 0.014, 6, 24), glowMat1);
+      tickRing.rotation.x = Math.PI / 2;
+      tickRing.position.y = r * 0.6;
+      tankGroup.add(tickRing);
+    }
     g.add(tankGroup);
 
-    // GPU Cooling Turbine + Hologram Discs on Right
     const gpuFanGroup = new THREE.Group();
-    gpuFanGroup.position.set(5.6, 0.2, 0.4);
-    const shroud = new THREE.Mesh(new THREE.TorusGeometry(1.15, 0.14, 10, 32), metalMat);
-    gpuFanGroup.add(shroud);
+    gpuFanGroup.position.set(3.35, -0.1, 0.25);
+    gpuFanGroup.rotation.y = -0.32;
+    const shroud = new THREE.Mesh(new THREE.CylinderGeometry(0.88, 0.94, 0.42, 32, 1, true), metalMat);
+    shroud.rotation.x = Math.PI / 2;
+    const shroudBezel = new THREE.Mesh(new THREE.TorusGeometry(0.90, 0.04, 10, 42), glowMat1);
+    shroudBezel.position.z = 0.2;
+    const noseCone = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.38, 18), accentMetalMat);
+    noseCone.rotation.x = Math.PI / 2;
+    noseCone.position.z = 0.14;
+    const turbineGlow = makeGlowSprite(c1, 2.6, 0.45);
+    turbineGlow.position.z = -0.2;
+    gpuFanGroup.add(shroud, shroudBezel, noseCone, turbineGlow);
     const rotor = new THREE.Group();
-    for (let b = 0; b < 7; b++) {
-      const blade = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.95, 0.05), glowMat1);
-      blade.rotation.z = (b / 7) * Math.PI * 2;
-      blade.rotation.y = 0.42;
-      rotor.add(blade);
+    const bladeGeo = new THREE.BoxGeometry(0.14, 0.72, 0.035);
+    for (let b = 0; b < 9; b++) {
+      const bladeWrap = new THREE.Group();
+      bladeWrap.rotation.z = (b / 9) * Math.PI * 2;
+      const blade = new THREE.Mesh(bladeGeo, b % 3 === 0 ? glowMat2 : accentMetalMat);
+      blade.position.y = 0.42;
+      blade.rotation.y = 0.52;
+      bladeWrap.add(blade);
+      rotor.add(bladeWrap);
     }
     gpuFanGroup.add(rotor);
     g.add(gpuFanGroup);
 
-    return { g, coreMesh, ring1, ring2, ring3, coreBars, liquid, rotor };
+    return { g, coreMesh, coreCage, coreAuraA, coreAuraB, statorGroup, holoDial, floorDial, ring1, ring2, ring3, arcLines, coreBars, liquid, meniscus, tankGlow, rotor, turbineGlow };
   })();
 
   // --- ENV 1: CYBERPUNK CITY ---
   const cyberEnv = (() => {
     const g = makeGroup(1);
     const towers = [];
-    const tGeo = new THREE.BoxGeometry(0.75, 1, 0.75);
-    for (let x = -6; x <= 6; x++) {
+    const winMat = new THREE.MeshStandardMaterial({
+      color: 0x101c33, map: texSkyscraperWin, emissive: c1, emissiveMap: texSkyscraperWin,
+      emissiveIntensity: 0.95, metalness: 0.65, roughness: 0.3,
+    });
+    const tGeo = new THREE.BoxGeometry(0.84, 1, 0.84);
+    const spireGeo = new THREE.BoxGeometry(0.06, 1.15, 0.06);
+
+    for (let x = -5; x <= 5; x++) {
       for (let z = -5; z <= 1; z++) {
-        if (Math.abs(x) <= 1 && Math.abs(z + 1) <= 1) continue;
-        const h = 1.2 + Math.random() * 4.4;
-        const mat = Math.random() > 0.6 ? glowMat1.clone() : metalMat.clone();
-        mat.transparent = true;
-        mat.opacity = mat === glowMat1 ? 0.55 : 0.92;
-        const mesh = new THREE.Mesh(tGeo, mat);
-        mesh.position.set(x * 1.45, -4.0 + h / 2, z * 1.65);
-        mesh.scale.y = h;
-        mesh.userData = { baseH: h, phase: Math.random() * 6.28 };
-        g.add(mesh);
-        towers.push(mesh);
+        if (Math.abs(x) <= 1) continue;
+        const distFactor = Math.abs(x) * 0.24 + (1 - z) * 0.20;
+        const h = 1.5 + Math.random() * 3.6 + distFactor * 0.5;
+        const towerGrp = new THREE.Group();
+        const body = new THREE.Mesh(tGeo, winMat);
+        body.scale.y = h;
+        body.position.y = h * 0.5;
+        towerGrp.add(body);
+
+        const crown = new THREE.Mesh(new THREE.BoxGeometry(0.60, 0.30, 0.60), darkMetalMat);
+        crown.position.y = h + 0.15;
+        const trim = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.06, 0.66), Math.abs(x + z) % 2 === 0 ? glowMat1 : glowMat2);
+        trim.position.y = h + 0.30;
+        towerGrp.add(crown, trim);
+
+        if (h > 4.0) {
+          const spire = new THREE.Mesh(spireGeo, accentMetalMat);
+          spire.position.y = h + 0.85;
+          const beacon = makeGlowSprite(Math.abs(x) % 2 === 0 ? c2 : c1, 0.72, 0.85);
+          beacon.position.y = h + 1.45;
+          towerGrp.add(spire, beacon);
+        }
+
+        towerGrp.position.set(x * 1.42, -3.15, z * 1.85 - 1.2);
+        towerGrp.userData = { phase: Math.random() * 6.28 };
+        g.add(towerGrp);
+        towers.push(towerGrp);
       }
     }
-    // Moving data streams (download blue + upload purple)
+
+    const sunShaderMat = new THREE.ShaderMaterial({
+      uniforms: reactorShaderUniforms,
+      vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+      fragmentShader: `
+        uniform vec3 uColorA;
+        uniform vec3 uColorB;
+        uniform float uTime;
+        varying vec2 vUv;
+        void main() {
+          float g = clamp(vUv.y, 0.0, 1.0);
+          vec3 col = mix(uColorB, uColorA, g);
+          float stripe = step(0.18 + (1.0 - g) * 0.45, fract(vUv.y * 14.0 - uTime * 0.25));
+          float mask = g > 0.56 ? 1.0 : stripe;
+          gl_FragColor = vec4(col * 1.35, mask * smoothstep(0.0, 0.15, g));
+        }
+      `,
+      transparent: true,
+    });
+    const sun = new THREE.Mesh(new THREE.CircleGeometry(4.0, 48), sunShaderMat);
+    sun.position.set(0, 1.6, -14.5);
+    const sunCorona = makeGlowSprite(c2, 13.0, 0.52);
+    sunCorona.position.set(0, 1.6, -14.8);
+    g.add(sun, sunCorona);
+
+    const holoMat = new THREE.MeshBasicMaterial({ map: texReactorDial, color: c1, transparent: true, opacity: 0.42, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, depthWrite: false });
+    const holoA = new THREE.Mesh(new THREE.PlaneGeometry(2.0, 2.0), holoMat);
+    holoA.position.set(-2.1, 1.25, -2.5);
+    holoA.rotation.y = 0.45;
+    const holoB = holoA.clone();
+    holoB.position.set(2.1, 1.55, -3.2);
+    holoB.rotation.y = -0.45;
+    g.add(holoA, holoB);
+
     const streams = [];
-    const sGeo = new THREE.BoxGeometry(0.9, 0.07, 0.14);
-    for (let i = 0; i < 32; i++) {
+    const sGeo = new THREE.BoxGeometry(1.35, 0.05, 0.08);
+    for (let i = 0; i < 30; i++) {
       const isDown = i % 2 === 0;
       const m = new THREE.Mesh(sGeo, isDown ? glowMat1 : glowMat2);
-      m.position.set((Math.random() - 0.5) * 18, -3.5 + (i % 5) * 0.85, -7 + (i % 6) * 2.2);
-      m.userData = { dir: isDown ? 1 : -1, speed: 3 + Math.random() * 5 };
+      const sp = makeGlowSprite(isDown ? c1 : c2, 0.65, 0.75);
+      sp.position.x = isDown ? 0.65 : -0.65;
+      m.add(sp);
+      m.position.set((Math.random() - 0.5) * 20, -2.6 + (i % 6) * 0.70, -9 + (i % 6) * 2.2);
+      m.userData = { dir: isDown ? 1 : -1, speed: 3.5 + Math.random() * 5.5 };
       g.add(m);
       streams.push(m);
     }
-    const sun = new THREE.Mesh(new THREE.CircleGeometry(3.5, 48), reactorShaderMat);
-    sun.position.set(0, 2.2, -13);
-    g.add(sun);
-    return { g, towers, streams, sun };
+    return { g, winMat, towers, streams, sun, holoA, holoB };
   })();
 
   // --- ENV 2: SPACE COMMAND ---
   const spaceEnv = (() => {
     const g = makeGroup(2);
-    const planet = new THREE.Mesh(new THREE.IcosahedronGeometry(2.3, 2), wireMat);
-    const planetCore = new THREE.Mesh(new THREE.SphereGeometry(2.05, 24, 24), metalMat);
-    const radar = new THREE.Mesh(new THREE.RingGeometry(2.8, 3.6, 48, 1, 0, Math.PI * 0.45), glowMat1);
-    radar.rotation.x = -Math.PI / 2.2;
-    const eqRing = new THREE.Mesh(new THREE.TorusGeometry(3.3, 0.04, 8, 64), glowMat2);
-    eqRing.rotation.x = Math.PI / 2.2;
-    g.add(planet, planetCore, radar, eqRing);
+    const planetGroup = new THREE.Group();
+    planetGroup.position.set(0, 0.3, 0);
+    g.add(planetGroup);
+
+    const planetMat = new THREE.MeshStandardMaterial({
+      color: 0x0e1d36, map: texPlanetSurface, emissive: c1, emissiveMap: texPlanetSurface, emissiveIntensity: 0.72, roughness: 0.45, metalness: 0.4,
+    });
+    const planet = new THREE.Mesh(new THREE.SphereGeometry(1.9, 36, 36), planetMat);
+    const planetWire = new THREE.Mesh(new THREE.IcosahedronGeometry(1.98, 2), wireMat);
+    const atmoShell = new THREE.Mesh(new THREE.SphereGeometry(2.12, 32, 32), fresnelShaderMat);
+    const planetGlow = makeGlowSprite(c1, 7.0, 0.48);
+
+    const ringHolo = new THREE.Mesh(
+      new THREE.RingGeometry(2.35, 3.55, 64),
+      new THREE.MeshBasicMaterial({ map: texReactorDial, color: c2, transparent: true, opacity: 0.62, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false })
+    );
+    ringHolo.rotation.x = Math.PI / 2.35;
+    ringHolo.rotation.y = 0.22;
+    planetGroup.add(planet, planetWire, atmoShell, planetGlow, ringHolo);
+
+    const radarGroup = new THREE.Group();
+    radarGroup.position.set(0, -2.4, 0);
+    radarGroup.rotation.x = -Math.PI / 2.08;
+    const radarBase = new THREE.Mesh(
+      new THREE.CircleGeometry(4.0, 64),
+      new THREE.MeshBasicMaterial({ map: texRadarSweep, color: c1, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false })
+    );
+    const radar = new THREE.Mesh(
+      new THREE.RingGeometry(0.15, 3.95, 48, 1, 0, Math.PI * 0.35),
+      new THREE.MeshBasicMaterial({ color: c1, transparent: true, opacity: 0.32, blending: THREE.AdditiveBlending, depthWrite: false })
+    );
+    const eqRing = new THREE.Mesh(new THREE.TorusGeometry(4.05, 0.032, 8, 72), glowMat2);
+    radarGroup.add(radarBase, radar, eqRing);
+    g.add(radarGroup);
 
     const sats = [];
-    const sGeo = new THREE.OctahedronGeometry(0.35, 0);
-    for (let i = 0; i < 4; i++) {
-      const m = new THREE.Mesh(sGeo, i % 2 === 0 ? glowMat1 : glowMat2);
-      m.userData = { radius: 4.1 + i * 0.45, offset: i * 1.57, tilt: (i - 1.5) * 0.3 };
-      g.add(m);
-      sats.push(m);
+    for (let i = 0; i < 3; i++) {
+      const r = 3.1 + i * 0.55;
+      const orbitTrack = new THREE.Mesh(new THREE.TorusGeometry(r, 0.013, 6, 72), wireMat);
+      orbitTrack.rotation.set(Math.PI / 2 + (i - 1) * 0.38, (i - 1) * 0.28, 0);
+      planetGroup.add(orbitTrack);
+
+      const sat = new THREE.Group();
+      const bus = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.34, 8), accentMetalMat);
+      bus.rotation.z = Math.PI / 2;
+      const panelL = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.02, 0.64), glowMat1);
+      panelL.position.z = 0.4;
+      const panelR = panelL.clone();
+      panelR.position.z = -0.4;
+      const thruster = makeGlowSprite(i % 2 === 0 ? c2 : c1, 0.85, 0.9);
+      thruster.position.x = -0.22;
+      sat.add(bus, panelL, panelR, thruster);
+      sat.userData = { radius: r, offset: i * 2.1, tiltX: Math.PI / 2 + (i - 1) * 0.38, tiltY: (i - 1) * 0.28 };
+      g.add(sat);
+      sats.push(sat);
     }
-    return { g, planet, radar, eqRing, sats };
+    return { g, planetMat, planet, planetWire, ringHolo, radar, eqRing, sats };
   })();
 
   // --- ENV 3: DIGITAL MATRIX ---
   const matrixEnv = (() => {
     const g = makeGroup(3);
-    const die = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.45, 2.8), reactorShaderMat);
-    die.position.y = -1.6;
-    g.add(die);
+    const pcbShaderMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uTex: { value: texPcbTrace },
+        uTime: reactorShaderUniforms.uTime,
+        uCpu: reactorShaderUniforms.uCpu,
+        uColorA: reactorShaderUniforms.uColorA,
+        uColorB: reactorShaderUniforms.uColorB,
+      },
+      vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+      fragmentShader: `
+        uniform sampler2D uTex;
+        uniform float uTime;
+        uniform float uCpu;
+        uniform vec3 uColorA;
+        uniform vec3 uColorB;
+        varying vec2 vUv;
+        void main() {
+          vec4 t = texture2D(uTex, vUv);
+          float d = length(vUv - vec2(0.5)) * 2.0;
+          float wave = smoothstep(0.14, 0.0, abs(fract(d * 1.4 - uTime * (0.45 + uCpu * 0.9)) - 0.5));
+          float trace = t.r;
+          vec3 base = mix(uColorA, uColorB, wave) * trace * (0.45 + wave * 1.65);
+          float mask = smoothstep(1.0, 0.28, d);
+          gl_FragColor = vec4(base, clamp(mask * (trace * 0.85 + 0.08), 0.0, 0.95));
+        }
+      `,
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    });
+    const pcbPlane = new THREE.Mesh(new THREE.PlaneGeometry(18, 18), pcbShaderMat);
+    pcbPlane.rotation.x = -Math.PI / 2;
+    pcbPlane.position.y = -2.35;
+    g.add(pcbPlane);
+
+    const socketGrp = new THREE.Group();
+    socketGrp.position.y = -2.15;
+    const waferBase = new THREE.Mesh(new THREE.BoxGeometry(3.1, 0.22, 3.1), darkMetalMat);
+    const dieSubstrate = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.26, 2.3), metalMat);
+    dieSubstrate.position.y = 0.22;
+    const heatSpreader = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.2, 1.6), accentMetalMat);
+    heatSpreader.position.y = 0.45;
+    const coreRing = new THREE.Mesh(new THREE.TorusGeometry(1.25, 0.036, 8, 48), glowMat1);
+    coreRing.rotation.x = Math.PI / 2;
+    coreRing.position.y = 0.58;
+    socketGrp.add(waferBase, dieSubstrate, heatSpreader, coreRing);
+
+    const die = new THREE.Mesh(new THREE.OctahedronGeometry(0.85, 0), reactorShaderMat);
+    die.position.y = 1.95;
+    const dieCage = new THREE.Mesh(new THREE.OctahedronGeometry(1.10, 0), wireMat);
+    dieCage.position.y = 1.95;
+    const dieAura = makeGlowSprite(c1, 3.9, 0.7);
+    dieAura.position.y = 1.95;
+    socketGrp.add(die, dieCage, dieAura);
+    g.add(socketGrp);
 
     const nodes = [];
-    const nGeo = new THREE.BoxGeometry(0.42, 1.0, 0.42);
+    const nGeo = new THREE.BoxGeometry(0.24, 1.0, 0.24);
+    const capGeo = new THREE.BoxGeometry(0.28, 0.09, 0.28);
     for (let ix = -4; ix <= 4; ix++) {
       for (let iz = -4; iz <= 4; iz++) {
         if (Math.abs(ix) <= 1 && Math.abs(iz) <= 1) continue;
         if ((ix + iz) % 2 !== 0) continue;
-        const m = new THREE.Mesh(nGeo, glowMat1.clone());
-        m.position.set(ix * 1.25, -2.0, iz * 1.25);
-        m.userData = { idx: nodes.length, phase: (ix * 0.5 + iz * 0.7) };
+        const barMat = glowMat1.clone();
+        barMat.opacity = 0.65;
+        const m = new THREE.Mesh(nGeo, barMat);
+        m.position.set(ix * 1.1, -2.3, iz * 1.1);
+        m.userData = { idx: nodes.length, phase: ix * 0.55 + iz * 0.75 };
+        const cap = new THREE.Mesh(capGeo, nodes.length % 3 === 0 ? glowMat2 : glowMat1);
+        cap.position.y = 0.56;
+        m.add(cap);
         g.add(m);
         nodes.push(m);
       }
     }
-    return { g, die, nodes };
+    return { g, die, dieCage, nodes };
   })();
 
   // --- ENV 4: MECHANICAL UNIVERSE ---
   const mechEnv = (() => {
     const g = makeGroup(4);
-    function createGear(radius, teeth, mat) {
+    function createSpokedGear(radius, teeth, spokes, rimMat, hubMat) {
       const grp = new THREE.Group();
-      grp.add(new THREE.Mesh(new THREE.TorusGeometry(radius, radius * 0.16, 10, 32), mat));
-      grp.add(new THREE.Mesh(new THREE.TorusGeometry(radius * 0.4, radius * 0.1, 8, 20), metalMat));
-      const tGeo = new THREE.BoxGeometry(radius * 0.18, radius * 0.24, radius * 0.22);
+      grp.add(new THREE.Mesh(new THREE.TorusGeometry(radius, radius * 0.11, 10, 40), rimMat));
+      grp.add(new THREE.Mesh(new THREE.TorusGeometry(radius * 0.82, radius * 0.04, 8, 36), hubMat));
+      const axle = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.22, radius * 0.22, radius * 0.24, 18), hubMat);
+      axle.rotation.x = Math.PI / 2;
+      grp.add(axle);
+      const spGeo = new THREE.BoxGeometry(radius * 0.82, radius * 0.09, radius * 0.12);
+      for (let s = 0; s < spokes; s++) {
+        const sa = (s / spokes) * Math.PI * 2;
+        const sp = new THREE.Mesh(spGeo, hubMat);
+        sp.position.set(Math.cos(sa) * radius * 0.42, Math.sin(sa) * radius * 0.42, 0);
+        sp.rotation.z = sa;
+        grp.add(sp);
+      }
+      const tGeo = new THREE.BoxGeometry(radius * 0.16, radius * 0.20, radius * 0.16);
       for (let i = 0; i < teeth; i++) {
         const a = (i / teeth) * Math.PI * 2;
-        const tooth = new THREE.Mesh(tGeo, mat);
-        tooth.position.set(Math.cos(a) * (radius + radius * 0.16), Math.sin(a) * (radius + radius * 0.16), 0);
+        const tooth = new THREE.Mesh(tGeo, i % 4 === 0 ? glowMat1 : rimMat);
+        tooth.position.set(Math.cos(a) * (radius + radius * 0.12), Math.sin(a) * (radius + radius * 0.12), 0);
         tooth.rotation.z = a;
         grp.add(tooth);
       }
       return grp;
     }
-    const mainGear = createGear(2.1, 16, glowMat1);
-    const subA = createGear(1.25, 10, glowMat2);
-    subA.position.set(3.55, 0.9, -0.3);
-    const subB = createGear(1.45, 12, glowMat2);
-    subB.position.set(-3.7, -0.8, 0.4);
-    const flywheel = new THREE.Mesh(new THREE.SphereGeometry(0.95, 24, 24), reactorShaderMat);
-    g.add(mainGear, subA, subB, flywheel);
-    return { g, mainGear, subA, subB, flywheel };
+
+    const mainGear = createSpokedGear(1.85, 20, 6, accentMetalMat, metalMat);
+    const subA = createSpokedGear(1.10, 12, 4, accentMetalMat, darkMetalMat);
+    subA.position.set(3.05, 0.78, -0.25);
+    const subB = createSpokedGear(1.26, 14, 5, accentMetalMat, darkMetalMat);
+    subB.position.set(-3.18, -0.72, 0.35);
+    const backGear = createSpokedGear(3.0, 28, 8, darkMetalMat, metalMat);
+    backGear.position.set(0.15, 0.1, -1.65);
+
+    const gimbalA = new THREE.Mesh(
+      new THREE.RingGeometry(2.1, 2.48, 48),
+      new THREE.MeshBasicMaterial({ map: texReactorDial, color: c2, transparent: true, opacity: 0.65, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false })
+    );
+    const flywheel = new THREE.Mesh(new THREE.OctahedronGeometry(0.84, 1), reactorShaderMat);
+    const coreGlow = makeGlowSprite(c1, 3.8, 0.62);
+
+    g.add(mainGear, subA, subB, backGear, gimbalA, flywheel, coreGlow);
+    return { g, mainGear, subA, subB, backGear, gimbalA, flywheel };
   })();
 
   // --- ENV 5: NETWORK UNIVERSE ---
   const netEnv = (() => {
     const g = makeGroup(5);
-    const globe = new THREE.Mesh(new THREE.IcosahedronGeometry(2.6, 2), wireMat);
+    const globeMat = new THREE.MeshStandardMaterial({
+      color: 0x09162b, map: texPlanetSurface, emissive: c1, emissiveMap: texPlanetSurface, emissiveIntensity: 0.65, metalness: 0.5, roughness: 0.4,
+    });
+    const globe = new THREE.Mesh(new THREE.SphereGeometry(2.18, 32, 32), globeMat);
+    const lattice = new THREE.Mesh(new THREE.IcosahedronGeometry(2.24, 2), wireMat);
+    const atmo = new THREE.Mesh(new THREE.SphereGeometry(2.38, 28, 28), fresnelShaderMat);
+    const eqScan = new THREE.Mesh(
+      new THREE.RingGeometry(2.6, 3.05, 56),
+      new THREE.MeshBasicMaterial({ map: texReactorDial, color: c1, transparent: true, opacity: 0.5, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false })
+    );
+    eqScan.rotation.x = Math.PI / 2.2;
+    globe.add(lattice, atmo, eqScan);
     g.add(globe);
-    const hubs = [];
-    const hGeo = new THREE.SphereGeometry(0.14, 10, 10);
+
     const dirs = [];
-    for (let i = 0; i < 18; i++) {
-      const phi = Math.acos(1 - (2 * (i + 0.5)) / 18);
+    const hGeo = new THREE.SphereGeometry(0.10, 10, 10);
+    for (let i = 0; i < 20; i++) {
+      const phi = Math.acos(1 - (2 * (i + 0.5)) / 20);
       const theta = Math.PI * (1 + Math.sqrt(5)) * i;
-      const v = new THREE.Vector3(
-        Math.sin(phi) * Math.cos(theta),
-        Math.cos(phi),
-        Math.sin(phi) * Math.sin(theta)
-      ).multiplyScalar(2.65);
+      const v = new THREE.Vector3(Math.sin(phi) * Math.cos(theta), Math.cos(phi), Math.sin(phi) * Math.sin(theta)).multiplyScalar(2.26);
       dirs.push(v);
       const m = new THREE.Mesh(hGeo, i % 3 === 0 ? glowMat2 : glowMat1);
       m.position.copy(v);
+      m.add(makeGlowSprite(i % 3 === 0 ? c2 : c1, 0.52, 0.8));
       globe.add(m);
-      hubs.push(m);
     }
+
     const packets = [];
-    const pkGeo = new THREE.SphereGeometry(0.09, 8, 8);
-    for (let i = 0; i < 24; i++) {
-      const m = new THREE.Mesh(pkGeo, i % 2 === 0 ? glowMat1 : glowMat2);
-      m.userData = { a: i % dirs.length, b: (i + 5) % dirs.length, t: Math.random() };
-      globe.add(m);
-      packets.push(m);
+    const pkGeo = new THREE.SphereGeometry(0.075, 8, 8);
+    for (let i = 0; i < 14; i++) {
+      const va = dirs[i % dirs.length];
+      const vb = dirs[(i + 7) % dirs.length];
+      const mid = va.clone().add(vb).multiplyScalar(0.5).normalize().multiplyScalar(3.25);
+      const curve = new THREE.QuadraticBezierCurve3(va, mid, vb);
+
+      const arcPts = curve.getPoints(28);
+      const arcGeo = new THREE.BufferGeometry().setFromPoints(arcPts);
+      const arcMat = new THREE.LineBasicMaterial({ color: i % 2 === 0 ? c1 : c2, transparent: true, opacity: 0.48, blending: THREE.AdditiveBlending });
+      globe.add(new THREE.Line(arcGeo, arcMat));
+
+      for (let p = 0; p < 2; p++) {
+        const isRx = p === 0;
+        const comet = new THREE.Mesh(pkGeo, isRx ? glowMat1 : glowMat2);
+        comet.add(makeGlowSprite(isRx ? c1 : c2, 0.62, 0.85));
+        comet.userData = { curve, t: Math.random(), dir: isRx ? 1 : -1 };
+        globe.add(comet);
+        packets.push(comet);
+      }
     }
-    return { g, globe, dirs, packets };
+    return { g, globeMat, globe, eqScan, packets };
   })();
 
-  // --- ENV 6: GLASS HARDWARE ---
+  // --- ENV 6: GLASS HARDWARE (Glowing Neon Liquid-Cooling Loops Inside Glass Tubes) ---
   const hwEnv = (() => {
     const g = makeGroup(6);
-    const chassis = new THREE.Mesh(new THREE.BoxGeometry(7.2, 4.4, 2.2), glassMat);
-    const frame = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(7.2, 4.4, 2.2)), new THREE.LineBasicMaterial({ color: c1 }));
-    const cpuSocket = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.5, 0.35), reactorShaderMat);
-    cpuSocket.position.set(-1.3, 0.85, 0.1);
-    // 4 RAM DIMMs
+    const chassis = new THREE.Mesh(new THREE.BoxGeometry(5.8, 3.8, 1.9), glassMat);
+    const frame = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(5.8, 3.8, 1.9)), new THREE.LineBasicMaterial({ color: c1, transparent: true, opacity: 0.88 }));
+    const mobo = new THREE.Mesh(
+      new THREE.PlaneGeometry(5.3, 3.4),
+      new THREE.MeshStandardMaterial({ color: 0x0a1324, map: texPcbTrace, emissive: c1, emissiveMap: texPcbTrace, emissiveIntensity: 0.4, metalness: 0.65, roughness: 0.35 })
+    );
+    mobo.position.z = -0.65;
+
+    const cpuSocket = new THREE.Group();
+    cpuSocket.position.set(-1.15, 0.62, -0.35);
+    const cpuBlock = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.62, 0.32, 24), darkMetalMat);
+    cpuBlock.rotation.x = Math.PI / 2;
+    const cpuCore = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.36, 24), reactorShaderMat);
+    cpuCore.rotation.x = Math.PI / 2;
+    const cpuRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.42, 0.62, 32),
+      new THREE.MeshBasicMaterial({ map: texReactorDial, color: c1, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending })
+    );
+    cpuRing.position.z = 0.2;
+    cpuSocket.add(cpuBlock, cpuCore, cpuRing, makeGlowSprite(c1, 2.2, 0.58));
+
+    // Inner electric cyan/purple coolant stream wrapped inside sleek glass pipe!
+    const coolantMat = new THREE.MeshBasicMaterial({ color: c1, transparent: true, opacity: 0.94 });
+    const curveTop = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-1.15, 1.05, -0.28),
+      new THREE.Vector3(-1.15, 1.56, -0.10),
+      new THREE.Vector3(1.85, 1.56, -0.10),
+      new THREE.Vector3(2.12, 1.22, -0.12),
+    ]);
+    const curveBot = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(2.12, -0.58, -0.12),
+      new THREE.Vector3(1.82, -0.92, 0.18),
+      new THREE.Vector3(-1.55, -0.92, 0.18),
+      new THREE.Vector3(-1.48, 0.36, -0.28),
+    ]);
+    const tubeAInner = new THREE.Mesh(new THREE.TubeGeometry(curveTop, 28, 0.042, 8, false), coolantMat);
+    const tubeAGlass = new THREE.Mesh(new THREE.TubeGeometry(curveTop, 28, 0.078, 10, false), glassMat);
+    const tubeBInner = new THREE.Mesh(new THREE.TubeGeometry(curveBot, 28, 0.042, 8, false), coolantMat);
+    const tubeBGlass = new THREE.Mesh(new THREE.TubeGeometry(curveBot, 28, 0.078, 10, false), glassMat);
+
     const dimms = [];
     for (let i = 0; i < 4; i++) {
-      const d = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.8, 0.35), glowMat2.clone());
-      d.position.set(0.35 + i * 0.35, 0.85, 0.15);
-      g.add(d);
-      dimms.push(d);
+      const stick = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.48, 0.32), darkMetalMat);
+      stick.position.set(0.15 + i * 0.28, 0.65, -0.38);
+      const rgbBar = new THREE.Mesh(new THREE.BoxGeometry(0.07, 1.38, 0.07), glowMat2.clone());
+      rgbBar.position.z = 0.18;
+      stick.add(rgbBar);
+      g.add(stick);
+      dimms.push(rgbBar);
     }
-    // Dual-fan GPU card below
-    const gpuCard = new THREE.Mesh(new THREE.BoxGeometry(4.2, 1.15, 0.45), metalMat);
-    gpuCard.position.set(0.3, -1.0, 0.3);
-    const fanL = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.06, 8, 20), glowMat1);
-    fanL.position.set(-0.7, -1.0, 0.56);
-    const fanR = fanL.clone();
-    fanR.position.x = 1.3;
-    // Storage Bay right
-    const ssd = new THREE.Mesh(new THREE.BoxGeometry(1.1, 2.2, 0.25), glowMat1);
-    ssd.position.set(2.55, 0.5, -0.2);
 
-    g.add(chassis, frame, cpuSocket, gpuCard, fanL, fanR, ssd);
-    return { g, cpuSocket, dimms, fanL, fanR, ssd };
+    const gpuCard = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.98, 0.42), darkMetalMat);
+    gpuCard.position.set(-0.22, -0.88, -0.06);
+    const gpuLed = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.08, 0.05), glowMat1);
+    gpuLed.position.set(-0.4, 0.36, 0.24);
+    gpuCard.add(gpuLed);
+
+    function makeGpuFan(px) {
+      const fg = new THREE.Group();
+      fg.position.set(px, -0.88, 0.18);
+      fg.add(new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.036, 8, 24), glowMat1));
+      const bGeo = new THREE.BoxGeometry(0.09, 0.62, 0.025);
+      for (let b = 0; b < 5; b++) {
+        const bl = new THREE.Mesh(bGeo, accentMetalMat);
+        bl.rotation.z = (b / 5) * Math.PI * 2;
+        fg.add(bl);
+      }
+      return fg;
+    }
+    const fanL = makeGpuFan(-1.05);
+    const fanR = makeGpuFan(0.45);
+
+    const distroShell = new THREE.Mesh(new THREE.BoxGeometry(0.82, 2.15, 0.28), glassMat);
+    distroShell.position.set(2.12, 0.28, -0.16);
+    const distroLiquid = new THREE.Mesh(new THREE.BoxGeometry(0.66, 1.98, 0.20), glowMat2);
+    distroLiquid.position.set(2.12, 0.28, -0.16);
+    const ssd = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.36, 0.18), glowMat1);
+    ssd.position.set(2.12, -1.18, -0.2);
+
+    g.add(chassis, frame, mobo, cpuSocket, tubeAInner, tubeAGlass, tubeBInner, tubeBGlass, gpuCard, fanL, fanR, distroShell, distroLiquid, ssd);
+    return { g, frame, mobo, cpuSocket, coolantMat, dimms, fanL, fanR, distroLiquid, ssd };
   })();
 
-  // --- ENV 7: DARK MATTER ---
+  // --- ENV 7: DARK MATTER (Crisp Interstellar Black Hole & Lensing Halo) ---
   const darkEnv = (() => {
     const g = makeGroup(7);
-    const horizon = new THREE.Mesh(new THREE.SphereGeometry(1.4, 32, 32), new THREE.MeshBasicMaterial({ color: 0x020306 }));
-    const halo = new THREE.Mesh(new THREE.RingGeometry(1.55, 2.8, 64), reactorShaderMat);
-    halo.material = reactorShaderMat.clone();
-    halo.material.side = THREE.DoubleSide;
-    const disk1 = new THREE.Mesh(new THREE.TorusGeometry(3.5, 0.02, 8, 96), glowMat1);
-    disk1.rotation.x = Math.PI / 2.6;
-    const disk2 = new THREE.Mesh(new THREE.TorusGeometry(4.3, 0.015, 8, 96), glowMat2);
-    disk2.rotation.y = Math.PI / 3.2;
-    g.add(horizon, halo, disk1, disk2);
-    return { g, halo, disk1, disk2 };
+    const horizon = new THREE.Mesh(new THREE.SphereGeometry(1.22, 36, 36), new THREE.MeshBasicMaterial({ color: 0x010205 }));
+    const photonRing = new THREE.Mesh(new THREE.SphereGeometry(1.28, 36, 36), fresnelShaderMat);
+
+    // Wide Equatorial Swirling Accretion Vortex
+    const bhDiscMat = new THREE.ShaderMaterial({
+      uniforms: reactorShaderUniforms,
+      vertexShader: `varying vec2 vPos2; void main(){ vPos2 = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+      fragmentShader: `
+        uniform float uTime;
+        uniform float uCpu;
+        uniform float uHeat;
+        uniform vec3 uColorA;
+        uniform vec3 uColorB;
+        varying vec2 vPos2;
+        void main() {
+          float r = length(vPos2);
+          float a = atan(vPos2.y, vPos2.x);
+          float rn = clamp((r - 1.32) / 3.9, 0.0, 1.0);
+          float swirl = sin(a * 3.0 + 11.0 / (r + 0.3) - uTime * (1.6 + uCpu * 2.4));
+          float wisps = 0.5 + 0.5 * swirl;
+          float fine = 0.5 + 0.5 * sin(r * 16.0 - uTime * 3.5 + a * 2.0);
+          vec3 plasma = mix(uColorA, uColorB, rn * 0.85 + wisps * 0.2);
+          plasma = mix(plasma, vec3(1.0, 0.94, 0.85), (1.0 - rn) * 0.55);
+          float innerFade = smoothstep(1.28, 1.55, r);
+          float outerFade = smoothstep(5.2, 1.85, r);
+          float alpha = innerFade * outerFade * (0.16 + 0.45 * wisps + 0.22 * fine);
+          gl_FragColor = vec4(plasma * (1.1 + uCpu * 0.7 + uHeat * 0.35), clamp(alpha, 0.0, 0.88));
+        }
+      `,
+      transparent: true, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false,
+    });
+
+    // Razor-thin vertical Einstein lensing halo (subtle wispy photon arc, not opaque donut)
+    const bhHaloMat = new THREE.ShaderMaterial({
+      uniforms: reactorShaderUniforms,
+      vertexShader: `varying vec2 vPos2; void main(){ vPos2 = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+      fragmentShader: `
+        uniform float uTime;
+        uniform float uCpu;
+        uniform vec3 uColorA;
+        uniform vec3 uColorB;
+        varying vec2 vPos2;
+        void main() {
+          float r = length(vPos2);
+          float a = atan(vPos2.y, vPos2.x);
+          float thinPeak = exp(-pow((r - 1.55) * 4.5, 2.0));
+          float streak = 0.55 + 0.45 * sin(a * 4.0 + uTime * (1.4 + uCpu * 2.0));
+          vec3 col = mix(uColorA, uColorB, 0.5 + 0.5 * sin(a * 2.0));
+          float alpha = thinPeak * streak * 0.72;
+          gl_FragColor = vec4(col * 1.35, clamp(alpha, 0.0, 0.82));
+        }
+      `,
+      transparent: true, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false,
+    });
+
+    const accretionDisc = new THREE.Mesh(new THREE.RingGeometry(1.28, 5.2, 96, 4), bhDiscMat);
+    accretionDisc.rotation.x = Math.PI / 2.25;
+    accretionDisc.rotation.y = 0.14;
+    const lensingHalo = new THREE.Mesh(new THREE.RingGeometry(1.24, 2.35, 72, 2), bhHaloMat);
+    const haloAura = makeGlowSprite(c1, 7.6, 0.46);
+    const disk1 = new THREE.Mesh(new THREE.TorusGeometry(3.4, 0.016, 8, 96), glowMat1);
+    disk1.rotation.x = Math.PI / 2.35;
+    const disk2 = new THREE.Mesh(new THREE.TorusGeometry(4.1, 0.014, 8, 96), glowMat2);
+    disk2.rotation.y = Math.PI / 3.1;
+
+    g.add(horizon, photonRing, accretionDisc, lensingHalo, haloAura, disk1, disk2);
+    return { g, accretionDisc, lensingHalo, haloAura, disk1, disk2 };
   })();
 
   // ---------------------------------------------------------------------------
-  // 5. Visual Customization Application + HUD Updaters
+  // 5. Visual Customization Application + HUD + History Graph Renderers
   // ---------------------------------------------------------------------------
   function applyVisualSettings() {
     const pal = PALETTES[props.colorPalette] || PALETTES[0];
     const col1 = new THREE.Color(props.primaryColor || pal.c1);
     const col2 = new THREE.Color(props.secondaryColor || pal.c2);
+    c1.copy(col1); c2.copy(col2);
 
     document.documentElement.style.setProperty("--c1", "#" + col1.getHexString());
     document.documentElement.style.setProperty("--c2", "#" + col2.getHexString());
     document.documentElement.style.setProperty("--hud-scale", String(props.hudScale));
+    document.documentElement.style.setProperty("--panel-alpha", String(props.hudOpacity));
 
-    glowMat1.color.copy(col1);
-    glowMat2.color.copy(col2);
+    glowMat1.color.copy(col1); glowMat2.color.copy(col2);
     wireMat.color.copy(col1);
-    keyLight.color.copy(col1);
-    rimLight.color.copy(col2);
+    keyLight.color.copy(col1); fillLight.color.copy(col1); rimLight.color.copy(col2);
     pMat.color.copy(col1);
     reactorShaderUniforms.uColorA.value.copy(col1);
     reactorShaderUniforms.uColorB.value.copy(col2);
+    reactorShaderUniforms.uIntensity.value = props.energyIntensity;
 
-    // Environment switch
+    cyberEnv.winMat.emissive.copy(col1);
+    spaceEnv.planetMat.emissive.copy(col1);
+    netEnv.globeMat.emissive.copy(col1);
+    hwEnv.mobo.material.emissive.copy(col1);
+    hwEnv.frame.material.color.copy(col1);
+    reactorEnv.holoDial.material.color.copy(col1);
+    reactorEnv.floorDial.material.color.copy(col1);
+    reactorEnv.coreAuraA.material.color.copy(col1);
+    reactorEnv.coreAuraB.material.color.copy(col2);
+    darkEnv.haloAura.material.color.copy(col1);
+
     envGroups.forEach((grp, idx) => { grp.visible = idx === props.environment; });
     document.getElementById("scene-label").textContent =
-      `0${props.environment + 1}. ${ENV_NAMES[props.environment] || "Reactor Core"}`;
+      `0${props.environment + 1}. ${(ENV_NAMES[props.environment] || "Reactor Core").toUpperCase()} // LIVE HARDWARE ENERGY`;
+    document.getElementById("foot-preset").textContent = pal.name;
 
-    // Background mode
-    const bgHex = props.bgMode === 0 ? 0x020409 : pal.bg;
+    const bgHex = props.bgMode === 0 ? 0x020408 : pal.bg;
     renderer.setClearColor(bgHex, 1);
     scene.fog.color.setHex(bgHex);
-    scene.fog.density = props.bgMode === 3 ? 0.07 : (props.bgMode === 0 ? 0.015 : 0.038);
-    gridHelper.visible = props.bgMode === 2 || props.environment === 1 || props.environment === 3;
+    scene.fog.density = props.bgMode === 3 ? 0.052 : (props.bgMode === 0 ? 0.014 : 0.030);
+    gridHelper.visible = props.bgMode !== 0 || props.environment === 1 || props.environment === 3;
+    floorShaderMat.uniforms.uGridAlpha.value = props.bgMode === 2 ? 0.72 : (props.environment === 1 ? 0.55 : 0.34);
     particleField.visible = props.bgMode !== 0 || props.weatherEffect !== 0;
 
-    // Material style
     const matIdx = props.materialStyle;
     metalMat.wireframe = matIdx === 3;
-    metalMat.roughness = matIdx === 2 ? 0.52 : 0.22;
-    metalMat.metalness = matIdx === 1 ? 0.25 : 0.82;
-    glassMat.opacity = matIdx === 1 ? 0.34 : 0.2;
+    darkMetalMat.wireframe = matIdx === 3;
+    metalMat.roughness = matIdx === 2 ? 0.48 : 0.22;
+    metalMat.metalness = matIdx === 1 ? 0.28 : 0.84;
+    glassMat.opacity = matIdx === 1 ? 0.34 : 0.22;
 
-    // HUD style & widget visibility
     const hudEl = document.getElementById("hud");
     const mode = HUD_MODES[props.hudStyle] || "tactical";
     document.body.dataset.hud = mode;
     hudEl.classList.toggle("hud-hidden", mode === "hidden");
 
     const vis = [
+      ["card-identity", props.showIdentity],
       ["card-cpu", props.showCpu],
       ["card-gpu", props.showGpu],
       ["card-ram", props.showRam],
       ["card-net", props.showNetwork],
       ["card-storage", props.showStorage],
-      ["card-procs", props.showProcesses],
+      ["box-procs-cpu", props.showProcesses],
+      ["proc-list-ram", props.showProcesses],
       ["card-clock", props.showClock],
+      ["card-health", props.showClock],
+      ["card-footer", props.showClock],
     ];
     vis.forEach(([id, show]) => {
       const el = document.getElementById(id);
       if (el) el.style.display = show ? "" : "none";
     });
 
-    // Renderer pixel ratio cap by performance profile
+    const hwMeta = HIST_WINDOWS[props.historyWindow] || HIST_WINDOWS[1];
+    document.getElementById("cpu-hist-win").textContent = hwMeta.label;
+    document.getElementById("gpu-hist-win").textContent = hwMeta.label;
+
     const prof = activeProfile();
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, prof.dpr));
     renderer.setSize(window.innerWidth, window.innerHeight, false);
   }
 
   function activeProfile() {
-    if (tel.onBattery && props.perfProfile < 3) return PERF_PROFILES[4]; // Battery -> ECO automatically
+    if (tel.onBattery && props.perfProfile < 3) return PERF_PROFILES[4];
     return PERF_PROFILES[props.perfProfile] || PERF_PROFILES[2];
   }
 
@@ -822,114 +1759,65 @@
     return `${(bps / (1024 * 1024)).toFixed(2)} MB/s`;
   }
 
+  function fmtTemp(celsius) {
+    if (celsius == null || isNaN(celsius)) return "N/A";
+    if (props.tempUnit === 1) return `${Math.round(celsius * 9 / 5 + 32)}°F`;
+    return `${Math.round(celsius)}°C`;
+  }
+
   function fmtUptime(sec) {
     if (sec == null) return "N/A";
     const h = Math.floor(sec / 3600);
     const m = Math.floor((sec % 3600) / 60);
-    return `${h}h ${m}m`;
+    return `${String(h).padStart(2, "0")}H ${String(m).padStart(2, "0")}M`;
   }
 
-  function setGauge(arcId, txtId, pctVal, available = true) {
-    const circ = 163.36;
+  function setGauge(arcId, txtId, pctVal, available = true, overrideText = null) {
+    const circ = 213.6;
     const arc = document.getElementById(arcId);
     const txt = document.getElementById(txtId);
     if (!available || pctVal == null) {
       arc.style.strokeDashoffset = String(circ);
-      txt.textContent = "N/A";
+      txt.textContent = overrideText || "N/A";
       return;
     }
     const clamped = Math.max(0, Math.min(100, pctVal));
     arc.style.strokeDashoffset = String(circ * (1 - clamped / 100));
     arc.style.stroke = clamped > 85 ? "var(--hot)" : (clamped > 65 ? "var(--warn)" : "var(--c1)");
-    txt.textContent = `${Math.round(clamped)}%`;
+    txt.textContent = overrideText || `${Math.round(clamped)}%`;
   }
 
-  function updateHudDom() {
-    if (!tel.hasData) return;
+  function drawSparkline(canvasId, series, colorHex, fillArea = true) {
+    const c = document.getElementById(canvasId);
+    if (!c || !series.length) return;
+    const ctx = c.getContext("2d");
+    const w = c.width, h = c.height;
+    ctx.clearRect(0, 0, w, h);
 
-    // CPU
-    setGauge("cpu-arc", "cpu-pct", tel.cpuPct, true);
-    document.getElementById("cpu-name").textContent = tel.cpuName;
-    document.getElementById("cpu-freq").textContent = tel.cpuFreq != null ? `${Math.round(tel.cpuFreq)} MHz` : "N/A";
-    const cpuBadge = document.getElementById("cpu-badge");
-    cpuBadge.textContent = tel.cpuPct > 85 ? "SURGE" : (tel.cpuPct > 55 ? "ACTIVE" : "NOMINAL");
-    cpuBadge.className = "badge" + (tel.cpuPct > 85 ? " hot" : (tel.cpuPct > 55 ? " warn" : ""));
-    const tStr = tel.cpuTemp != null ? `${tel.cpuTemp}°C` : "Temp N/A";
-    const thStr = tel.threads != null ? `${tel.threads} thr` : "N/A";
-    document.getElementById("cpu-extra").textContent = `${tStr} · ${thStr}`;
+    const win = (HIST_WINDOWS[props.historyWindow] || HIST_WINDOWS[1]).maxPts;
+    const slice = series.slice(-win);
+    if (slice.length < 2) return;
 
-    const coresEl = document.getElementById("cpu-cores");
-    if (tel.perCore.length > 0) {
-      if (coresEl.children.length !== Math.min(12, tel.perCore.length)) {
-        coresEl.innerHTML = "";
-        coresEl.style.gridTemplateColumns = `repeat(${Math.min(12, tel.perCore.length)}, 1fr)`;
-        for (let i = 0; i < Math.min(12, tel.perCore.length); i++) {
-          coresEl.innerHTML += `<div class="core-bar-bg"><div class="core-bar-fill" style="height:5%"></div></div>`;
-        }
-      }
-      Array.from(coresEl.children).forEach((box, idx) => {
-        const fill = box.firstElementChild;
-        if (fill) fill.style.height = `${Math.max(4, Math.min(100, tel.perCore[idx] || 0))}%`;
-      });
+    ctx.beginPath();
+    slice.forEach((v, i) => {
+      const x = (i / Math.max(1, slice.length - 1)) * w;
+      const y = h - 3 - (Math.max(0, Math.min(100, v)) / 100) * (h - 6);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+    ctx.strokeStyle = colorHex;
+    ctx.lineWidth = 1.75;
+    ctx.stroke();
+
+    if (fillArea) {
+      ctx.lineTo(w, h);
+      ctx.lineTo(0, h);
+      ctx.closePath();
+      const grad = ctx.createLinearGradient(0, 0, 0, h);
+      grad.addColorStop(0, colorHex + "44");
+      grad.addColorStop(1, colorHex + "04");
+      ctx.fillStyle = grad;
+      ctx.fill();
     }
-
-    // GPU
-    setGauge("gpu-arc", "gpu-pct", tel.gpuPct, tel.gpuPct != null);
-    document.getElementById("gpu-name").textContent = tel.gpuName;
-    document.getElementById("gpu-temp").textContent = tel.gpuTemp != null ? `${tel.gpuTemp}°C` : "Temp N/A";
-    document.getElementById("gpu-vram").textContent =
-      (tel.gpuVramUsed != null && tel.gpuVramTot != null)
-        ? `${Math.round(tel.gpuVramUsed)} / ${Math.round(tel.gpuVramTot)} MB`
-        : "N/A";
-    document.getElementById("gpu-clk").textContent =
-      `${tel.gpuClock != null ? Math.round(tel.gpuClock) + " MHz" : "Clk N/A"} · ${tel.gpuDriver || "N/A"}`;
-    const gpuBadge = document.getElementById("gpu-badge");
-    gpuBadge.textContent = tel.gpuPct != null ? "3D LOAD" : (tel.gpuTemp != null ? `${tel.gpuTemp}°C` : "LIMITED");
-    gpuBadge.className = "badge" + ((tel.gpuTemp || 0) > 80 ? " hot" : "");
-
-    // RAM
-    document.getElementById("ram-pct").textContent = `${Math.round(tel.ramPct)}%`;
-    document.getElementById("ram-liquid").style.height = `${Math.max(4, Math.min(100, tel.ramPct))}%`;
-    document.getElementById("ram-used").textContent =
-      `${(tel.ramUsedMb / 1024).toFixed(1)} / ${(tel.ramTotMb / 1024).toFixed(1)} GB`;
-    document.getElementById("ram-avail").textContent = `Avail: ${(tel.ramAvailMb / 1024).toFixed(1)} GB`;
-    document.getElementById("ram-cache").textContent = tel.ramCacheMb != null ? `${(tel.ramCacheMb / 1024).toFixed(1)} GB` : "N/A";
-    document.getElementById("ram-swap").textContent =
-      (tel.ramSwapUsedMb != null && tel.ramSwapTotMb)
-        ? `${(tel.ramSwapUsedMb / 1024).toFixed(1)}/${(tel.ramSwapTotMb / 1024).toFixed(1)} GB`
-        : "N/A";
-
-    // Network
-    document.getElementById("net-ifaces").textContent = tel.netIfaces.length ? tel.netIfaces.slice(0, 2).join(", ") : "NONE";
-    document.getElementById("net-rx").textContent = fmtBytesPerSec(tel.netDownBps);
-    document.getElementById("net-tx").textContent = fmtBytesPerSec(tel.netUpBps);
-    const rxGb = (tel.netTotalDown / (1024 ** 3)).toFixed(2);
-    document.getElementById("net-extra").textContent =
-      `${tel.netTcp != null ? tel.netTcp + " TCP" : "TCP N/A"} · ${rxGb} GB RX`;
-    drawNetSparkline();
-
-    // Storage
-    document.getElementById("disk-io").textContent =
-      `R ${fmtBytesPerSec(tel.diskReadBps)} · W ${fmtBytesPerSec(tel.diskWriteBps)}`;
-    const stList = document.getElementById("storage-list");
-    stList.innerHTML = tel.volumes.slice(0, 3).map(v => `
-      <div>
-        <div class="kv"><span>${v.mount} (${v.free_gb} GB free)</span><span>${v.percent}%</span></div>
-        <div class="disk-bar"><div class="disk-fill" style="width:${Math.min(100, v.percent)}%"></div></div>
-      </div>
-    `).join("") || `<div class="kv"><span>Volumes</span><span>N/A</span></div>`;
-
-    // Processes
-    document.getElementById("proc-count").textContent = tel.procsTotal != null ? `${tel.procsTotal} procs` : "PROCS";
-    const pList = document.getElementById("proc-list");
-    pList.innerHTML = tel.topProcs.slice(0, 4).map(p => `
-      <div class="kv"><span>${p.name}</span><span>${p.cpu_pct}% · ${Math.round(p.ram_mb)}M</span></div>
-    `).join("") || `<div class="kv"><span>Process monitor</span><span>N/A</span></div>`;
-
-    // Health
-    document.getElementById("sys-uptime").textContent = `${tel.osName} · ${fmtUptime(tel.uptimeSec)}`;
-    const pwrTxt = tel.onBattery ? `BAT ${tel.batteryPct ?? ""}%` : "AC Power";
-    document.getElementById("sys-power").textContent = `${pwrTxt} · ${activeProfile().label} ${tel.actualFps} FPS`;
   }
 
   function drawNetSparkline() {
@@ -947,15 +1835,133 @@
         const y = h - 3 - (Math.min(1, v / maxVal) * (h - 6));
         if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
       });
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 1.8;
-      ctx.stroke();
+      ctx.strokeStyle = color; ctx.lineWidth = 1.8; ctx.stroke();
     }
-    strokeLine(tel.rxHistory, getComputedStyle(document.documentElement).getPropertyValue("--c1").trim() || "#38bdf8");
-    strokeLine(tel.txHistory, getComputedStyle(document.documentElement).getPropertyValue("--c2").trim() || "#a855f7");
+    strokeLine(tel.rxHistory, "#" + c1.getHexString());
+    strokeLine(tel.txHistory, "#" + c2.getHexString());
   }
 
-  // Clock updater
+  function updateHudDom() {
+    if (!tel.hasData) return;
+    const hex1 = "#" + c1.getHexString();
+    const hex2 = "#" + c2.getHexString();
+
+    // Top Identity & Permanent System Hardware Spec Strip
+    document.getElementById("id-os").textContent = tel.osName || "OS Detecting...";
+    document.getElementById("id-host").textContent = `${tel.hostname || "host"} · ${tel.userName || "user"}`;
+    document.getElementById("clock-uptime").textContent = `Boot Uptime: ${fmtUptime(tel.uptimeSec)}`;
+    const cpuShort = tel.cpuName.replace(/\(R\)|\(TM\)|CPU|Processor/gi, "").trim().slice(0, 26);
+    const ramTotGb = (tel.ramTotMb / 1024).toFixed(1);
+    document.getElementById("hw-spec-bar").innerHTML =
+      `<b>CPU</b> ${cpuShort} (${tel.cpuCores || "--"}C) · <b>GPU</b> ${tel.gpuName.slice(0, 22)} · <b>RAM</b> ${ramTotGb} GB · <b>DISP</b> ${tel.displayInfo}`;
+
+    // Health & Top-Right Status
+    const healthBadge = document.getElementById("health-badge");
+    const isHot = (tel.cpuTemp || 0) > 82 || (tel.gpuTemp || 0) > 82;
+    const isSurge = tel.cpuPct > 85 || tel.ramPct > 90;
+    healthBadge.textContent = isHot ? "THERMAL HIGH" : (isSurge ? "HIGH LOAD" : "NOMINAL");
+    healthBadge.className = "badge" + (isHot ? " hot" : (isSurge ? " warn" : ""));
+    const pwrTxt = tel.onBattery ? `BAT ${tel.batteryPct ?? ""}%` : "AC Connected";
+    document.getElementById("sys-power").textContent = pwrTxt;
+    document.getElementById("sys-fps").textContent = `${activeProfile().label} · ${tel.actualFps} FPS`;
+
+    // CPU Telemetry Wing
+    setGauge("cpu-arc", "cpu-pct", tel.cpuPct, true);
+    document.getElementById("cpu-name").textContent = tel.cpuName;
+    document.getElementById("cpu-freq").textContent = tel.cpuFreq != null ? `${Math.round(tel.cpuFreq)} MHz` : "N/A";
+    const cpuBadge = document.getElementById("cpu-badge");
+    cpuBadge.textContent = tel.cpuPct > 85 ? "SURGE" : (tel.cpuPct > 55 ? "ACTIVE" : "NOMINAL");
+    cpuBadge.className = "badge" + (tel.cpuPct > 85 ? " hot" : (tel.cpuPct > 55 ? " warn" : ""));
+    document.getElementById("cpu-temp-thr").textContent =
+      `Temp ${fmtTemp(tel.cpuTemp)} · ${tel.threads != null ? tel.threads + " threads" : "N/A"}`;
+    document.getElementById("cpu-load-ctx").textContent =
+      tel.loadAvg != null ? `Load Avg: ${tel.loadAvg}` : `${tel.cpuCores || "--"} Cores · ${tel.procsTotal ?? "--"} Procs`;
+
+    const coresEl = document.getElementById("cpu-cores");
+    if (tel.perCore.length > 0) {
+      const cnt = Math.min(12, tel.perCore.length);
+      if (coresEl.children.length !== cnt) {
+        coresEl.innerHTML = "";
+        coresEl.style.gridTemplateColumns = `repeat(${cnt}, 1fr)`;
+        for (let i = 0; i < cnt; i++) {
+          coresEl.innerHTML += `<div class="core-col"><div class="core-bar-bg"><div class="core-bar-fill" style="height:5%"></div></div><span class="core-lbl">C${i}</span></div>`;
+        }
+      }
+      Array.from(coresEl.children).forEach((col, idx) => {
+        const fill = col.querySelector(".core-bar-fill");
+        if (fill) fill.style.height = `${Math.max(4, Math.min(100, tel.perCore[idx] || 0))}%`;
+      });
+    }
+    drawSparkline("cpu-spark", tel.histCpu, hex1, true);
+
+    // Processes in CPU & RAM wings
+    document.getElementById("proc-count").textContent = tel.procsTotal != null ? `${tel.procsTotal} procs` : "--";
+    document.getElementById("proc-list-cpu").innerHTML = tel.topCpu.slice(0, 3).map(p =>
+      `<div class="kv"><span>${p.name}</span><span>${p.cpu_pct}% · ${Math.round(p.ram_mb)}M</span></div>`
+    ).join("") || `<div class="kv"><span>Processes</span><span>N/A</span></div>`;
+
+    document.getElementById("proc-list-ram").innerHTML = tel.topRam.slice(0, 3).map(p =>
+      `<div class="kv"><span>${p.name}</span><span>${Math.round(p.ram_mb)} MB</span></div>`
+    ).join("");
+
+    // GPU Telemetry Wing
+    setGauge("gpu-arc", "gpu-pct", tel.gpuPct, tel.gpuPct != null);
+    setGauge("gpu-temp-arc", "gpu-temp-dial", tel.gpuTemp != null ? Math.min(100, tel.gpuTemp) : null, tel.gpuTemp != null, fmtTemp(tel.gpuTemp));
+    document.getElementById("gpu-name").textContent = tel.gpuName;
+    document.getElementById("gpu-drv-fan").textContent =
+      `${tel.gpuDriver || "N/A"} · ${tel.gpuFanPct != null ? "Fan " + Math.round(tel.gpuFanPct) + "%" : "Fan N/A"}`;
+    document.getElementById("gpu-clk").textContent =
+      `${tel.gpuClock != null ? Math.round(tel.gpuClock) + " MHz" : "Clk N/A"} · ${tel.gpuMemClock != null ? Math.round(tel.gpuMemClock) + "M" : "Mem N/A"}`;
+    const vramPct = (tel.gpuVramUsed != null && tel.gpuVramTot) ? Math.min(100, (tel.gpuVramUsed / tel.gpuVramTot) * 100) : 0;
+    document.getElementById("gpu-vram").textContent =
+      (tel.gpuVramUsed != null && tel.gpuVramTot != null) ? `${Math.round(tel.gpuVramUsed)} / ${Math.round(tel.gpuVramTot)} MB` : "N/A";
+    document.getElementById("gpu-vram-bar").style.width = `${vramPct.toFixed(1)}%`;
+    const gpuBadge = document.getElementById("gpu-badge");
+    gpuBadge.textContent = tel.gpuPct != null ? `${Math.round(tel.gpuPct)}% LOAD` : (tel.gpuTemp != null ? fmtTemp(tel.gpuTemp) : "LIMITED");
+    gpuBadge.className = "badge" + ((tel.gpuTemp || 0) > 80 ? " hot" : "");
+    drawSparkline("gpu-spark", tel.histGpu, hex2, true);
+
+    // RAM Reservoir
+    document.getElementById("ram-badge").textContent = `${Math.round(tel.ramPct)}%`;
+    document.getElementById("ram-liquid").style.height = `${Math.max(5, Math.min(100, tel.ramPct))}%`;
+    document.getElementById("ram-used").textContent = `${(tel.ramUsedMb / 1024).toFixed(1)} / ${ramTotGb} GB`;
+    document.getElementById("ram-avail").textContent = `${(tel.ramAvailMb / 1024).toFixed(1)} GB`;
+    const cacheStr = tel.ramCacheMb != null ? `${(tel.ramCacheMb / 1024).toFixed(1)}G` : "N/A";
+    const swapStr = (tel.ramSwapUsedMb != null && tel.ramSwapTotMb) ? `${(tel.ramSwapUsedMb / 1024).toFixed(1)}/${(tel.ramSwapTotMb / 1024).toFixed(1)}G` : "N/A";
+    document.getElementById("ram-cache-swap").textContent = `${cacheStr} / ${swapStr}`;
+    document.getElementById("ram-press").textContent = tel.ramPct > 88 ? "HIGH" : (tel.ramPressure != null ? `${tel.ramPressure.toFixed(1)}` : "Normal");
+    drawSparkline("ram-spark", tel.histRam, hex1, true);
+
+    // Network Center Deck
+    document.getElementById("net-ifaces").textContent = tel.netIfaces.length ? tel.netIfaces.slice(0, 2).join(", ") : "NONE";
+    document.getElementById("net-rx").textContent = fmtBytesPerSec(tel.netDownBps);
+    document.getElementById("net-tx").textContent = fmtBytesPerSec(tel.netUpBps);
+    const rxGb = (tel.netTotalDown / (1024 ** 3)).toFixed(2);
+    const txGb = (tel.netTotalUp / (1024 ** 3)).toFixed(2);
+    document.getElementById("net-extra").textContent =
+      `${tel.netTcp != null ? tel.netTcp + " TCP" : "TCP N/A"} · ▼${rxGb}G ▲${txGb}G`;
+    drawNetSparkline();
+
+    // Storage Matrix Cards
+    document.getElementById("disk-io").textContent =
+      `R ${fmtBytesPerSec(tel.diskReadBps)} · W ${fmtBytesPerSec(tel.diskWriteBps)}`;
+    const stList = document.getElementById("storage-list");
+    stList.innerHTML = tel.volumes.slice(0, 4).map(v => `
+      <div class="drive-tile">
+        <div class="drive-hdr"><span>${v.mount}</span><span>${v.percent}%</span></div>
+        <div class="seg-bar" style="height:5px;"><div class="seg-fill" style="width:${Math.min(100, v.percent)}%"></div></div>
+        <div class="drive-sub">${v.free_gb} GB free / ${v.total_gb}G</div>
+      </div>
+    `).join("") || `<div class="kv"><span>Volumes</span><span>N/A</span></div>`;
+
+    // Bottom Status Footer Strip
+    document.getElementById("foot-disp").textContent = tel.displayInfo;
+    document.getElementById("foot-sess").textContent = `${tel.desktopEnv || "Desktop"} (${tel.sessionType || "auto"})`;
+    document.getElementById("foot-pwr").textContent = pwrTxt;
+    document.getElementById("foot-procs").textContent = tel.procsTotal != null ? `${tel.procsTotal} Active` : "N/A";
+    document.getElementById("foot-io").textContent = `R ${fmtBytesPerSec(tel.diskReadBps)} / W ${fmtBytesPerSec(tel.diskWriteBps)}`;
+  }
+
   function updateClock() {
     const d = new Date();
     document.getElementById("clock-time").textContent = d.toLocaleTimeString([], { hour12: false });
@@ -967,7 +1973,7 @@
   updateClock();
 
   // ---------------------------------------------------------------------------
-  // 6. Telemetry Receivers (NOVA + Lively Fallback)
+  // 6. Telemetry Receivers + Property Controls
   // ---------------------------------------------------------------------------
   window.novaTelemetryUpdate = function (snap) {
     if (!snap || typeof snap !== "object") return;
@@ -978,13 +1984,16 @@
     const net = snap.network || {};
     const sto = snap.storage || {};
     const sys = snap.system || {};
+    const meta = snap.meta || {};
 
     tel.cpuName = cpu.name || "CPU";
+    tel.cpuCores = cpu.cores || null;
     tel.cpuPct = Number(cpu.utilization?.value || 0);
     tel.perCore = Array.isArray(cpu.per_core?.value) ? cpu.per_core.value : [];
     tel.cpuFreq = cpu.frequency_mhz?.available ? cpu.frequency_mhz.value : null;
     tel.cpuTemp = cpu.temperature_c?.available ? cpu.temperature_c.value : null;
     tel.threads = cpu.threads?.available ? cpu.threads.value : null;
+    tel.loadAvg = cpu.load_avg?.available ? cpu.load_avg.value : null;
     tel.uptimeSec = cpu.uptime_sec?.available ? cpu.uptime_sec.value : null;
 
     tel.gpuName = gpu.name || "GPU";
@@ -993,6 +2002,8 @@
     tel.gpuVramUsed = gpu.vram_used_mb?.available ? Number(gpu.vram_used_mb.value) : null;
     tel.gpuVramTot = gpu.vram_total_mb?.available ? Number(gpu.vram_total_mb.value) : null;
     tel.gpuClock = gpu.clock_mhz?.available ? Number(gpu.clock_mhz.value) : null;
+    tel.gpuMemClock = gpu.mem_clock_mhz?.available ? Number(gpu.mem_clock_mhz.value) : null;
+    tel.gpuFanPct = gpu.fan_pct?.available ? Number(gpu.fan_pct.value) : null;
     tel.gpuDriver = gpu.driver?.available ? gpu.driver.value : null;
 
     tel.ramPct = Number(mem.percent?.value || 0);
@@ -1002,6 +2013,7 @@
     tel.ramCacheMb = mem.cached_mb?.available ? Number(mem.cached_mb.value) : null;
     tel.ramSwapUsedMb = mem.swap_used_mb?.available ? Number(mem.swap_used_mb.value) : null;
     tel.ramSwapTotMb = mem.swap_total_mb?.available ? Number(mem.swap_total_mb.value) : null;
+    tel.ramPressure = mem.pressure_avg10?.available ? Number(mem.pressure_avg10.value) : null;
 
     tel.netDownBps = Number(net.down_bps?.value || 0);
     tel.netUpBps = Number(net.up_bps?.value || 0);
@@ -1009,24 +2021,39 @@
     tel.netTotalUp = Number(net.total_up_bytes?.value || 0);
     tel.netIfaces = Array.isArray(net.interfaces?.value) ? net.interfaces.value : [];
     tel.netTcp = net.tcp_connections?.available ? net.tcp_connections.value : null;
-    tel.rxHistory.push(tel.netDownBps); tel.rxHistory.shift();
-    tel.txHistory.push(tel.netUpBps); tel.txHistory.shift();
+    tel.rxHistory.push(tel.netDownBps); if (tel.rxHistory.length > 40) tel.rxHistory.shift();
+    tel.txHistory.push(tel.netUpBps); if (tel.txHistory.length > 40) tel.txHistory.shift();
 
     tel.volumes = Array.isArray(sto.volumes?.value) ? sto.volumes.value : [];
     tel.diskReadBps = Number(sto.read_bps?.value || 0);
     tel.diskWriteBps = Number(sto.write_bps?.value || 0);
 
-    tel.topProcs = Array.isArray(sys.top_ram) && tel.cpuPct < 5 ? sys.top_ram : (sys.top_cpu || []);
+    tel.topCpu = Array.isArray(sys.top_cpu) ? sys.top_cpu : [];
+    tel.topRam = Array.isArray(sys.top_ram) ? sys.top_ram : tel.topCpu;
     tel.procsTotal = sys.process_count?.available ? sys.process_count.value : (cpu.processes?.available ? cpu.processes.value : null);
     tel.onBattery = Boolean(sys.on_battery?.value);
     tel.batteryPct = sys.battery_pct?.available ? sys.battery_pct.value : null;
     tel.osName = sys.os || "";
+    tel.hostname = sys.hostname || "";
+    tel.userName = sys.user || "";
+    tel.desktopEnv = sys.desktop_env || "";
+    tel.sessionType = sys.session_type || "";
+    tel.displayInfo = meta.display || `${window.innerWidth}x${window.innerHeight}`;
+
+    // Append bounded ring buffer history
+    tel.histCpu.push(tel.cpuPct);
+    const gpuHistVal = tel.gpuPct != null ? tel.gpuPct : (tel.gpuVramTot ? (tel.gpuVramUsed || 0) * 100 / tel.gpuVramTot : (tel.gpuTemp || 0));
+    tel.histGpu.push(gpuHistVal);
+    tel.histRam.push(tel.ramPct);
+    if (tel.histCpu.length > MAX_HIST) tel.histCpu.shift();
+    if (tel.histGpu.length > MAX_HIST) tel.histGpu.shift();
+    if (tel.histRam.length > MAX_HIST) tel.histRam.shift();
 
     updateHudDom();
   };
 
   window.livelySystemInformation = function (jsonStr) {
-    if (tel.hasData) return; // Rich NOVA telemetry already active
+    if (tel.hasData) return;
     try {
       const d = typeof jsonStr === "string" ? JSON.parse(jsonStr) : jsonStr;
       tel.hasData = true;
@@ -1045,13 +2072,17 @@
   };
 
   window.livelyPropertyListener = function (name, val) {
-    if (Object.prototype.hasOwnProperty.call(props, name)) {
-      props[name] = val;
-      applyVisualSettings();
+    if (!Object.prototype.hasOwnProperty.call(props, name)) return;
+    props[name] = val;
+    if (name === "colorPalette") {
+      const pal = PALETTES[val] || PALETTES[0];
+      props.primaryColor = pal.c1;
+      props.secondaryColor = pal.c2;
     }
+    applyVisualSettings();
+    updateHudDom();
   };
 
-  // Mouse parallax + interactive ripple
   let mouseX = 0, mouseY = 0;
   window.addEventListener("mousemove", (e) => {
     mouseX = (e.clientX / Math.max(1, window.innerWidth)) * 2 - 1;
@@ -1069,7 +2100,7 @@
   });
 
   // ---------------------------------------------------------------------------
-  // 7. Main 3D Render Loop (Telemetry-Driven + FPS Limiter + Pause Safe)
+  // 7. Main 3D Render Loop (Telemetry-Driven + Attack/Release + Pause Safe)
   // ---------------------------------------------------------------------------
   let simTime = 0;
   let lastFrameMs = performance.now();
@@ -1100,7 +2131,6 @@
     tel.actualFps = Math.max(1, Math.min(60, Math.round(1000 / Math.max(16, elapsed))));
     simTime += dt;
 
-    // Normalized drivers from real telemetry + attack/release exponential smoothing
     const rawCpu = tel.cpuPct / 100.0;
     const rawRam = tel.ramPct / 100.0;
     const rawGpu = tel.gpuPct != null
@@ -1122,119 +2152,159 @@
     const heatN = smooth.heatN;
     const netSpeed = smooth.netSpeed;
 
-    // Shader + lighting modulation
     reactorShaderUniforms.uTime.value = simTime;
     reactorShaderUniforms.uCpu.value = cpuN;
     reactorShaderUniforms.uHeat.value = props.lightingMode === 3 ? heatN : heatN * 0.45;
-    keyLight.intensity = (props.lightingMode === 0 ? 1.4 : 2.2) + cpuN * 2.1;
-    warmLight.intensity = heatN * 2.2;
+    keyLight.intensity = ((props.lightingMode === 0 ? 1.6 : 2.6) + cpuN * 2.4) * props.energyIntensity;
+    fillLight.intensity = (1.1 + ramN * 0.9) * props.energyIntensity;
+    warmLight.intensity = heatN * 2.5 * props.energyIntensity;
 
-    // Camera motion by CameraMode
-    const px = mouseX * 1.4 * props.cameraSensitivity;
-    const py = mouseY * 0.9 * props.cameraSensitivity;
-    if (props.cameraMode === 0) { // Floating
-      camera.position.x += (Math.sin(simTime * 0.35) * 1.4 + px - camera.position.x) * 0.05;
-      camera.position.y += (2.3 + Math.cos(simTime * 0.45) * 0.5 + py - camera.position.y) * 0.05;
-      camera.position.z += (11.2 - camera.position.z) * 0.05;
-    } else if (props.cameraMode === 1) { // Orbit
-      const ang = simTime * 0.22 + px * 0.4;
-      camera.position.set(Math.sin(ang) * 11.4, 2.8 + py, Math.cos(ang) * 11.4);
-    } else if (props.cameraMode === 2) { // Fixed Command
-      camera.position.set(px * 0.4, 2.4 + py * 0.3, 11.5);
-    } else { // First-Person Fly
-      camera.position.x = Math.sin(simTime * 0.28) * 3.8 + px;
-      camera.position.y = 1.6 + Math.sin(simTime * 0.55) * 0.8 + py;
-      camera.position.z = 8.8 + Math.cos(simTime * 0.3) * 2.2;
+    const px = mouseX * 1.45 * props.cameraSensitivity;
+    const py = mouseY * 0.95 * props.cameraSensitivity;
+    if (props.cameraMode === 0) {
+      camera.position.x += (Math.sin(simTime * 0.32) * 1.15 + px - camera.position.x) * 0.05;
+      camera.position.y += (2.05 + Math.cos(simTime * 0.42) * 0.4 + py - camera.position.y) * 0.05;
+      camera.position.z += (12.2 - camera.position.z) * 0.05;
+    } else if (props.cameraMode === 1) {
+      const ang = simTime * 0.22 + px * 0.45;
+      camera.position.set(Math.sin(ang) * 12.2, 2.35 + py, Math.cos(ang) * 12.2);
+    } else if (props.cameraMode === 2) {
+      camera.position.set(px * 0.35, 2.1 + py * 0.28, 12.3);
+    } else {
+      camera.position.x = Math.sin(simTime * 0.28) * 3.2 + px;
+      camera.position.y = 1.5 + Math.sin(simTime * 0.55) * 0.7 + py;
+      camera.position.z = 9.8 + Math.cos(simTime * 0.3) * 1.9;
     }
-    camera.lookAt(0, 0, 0);
+    camera.lookAt(0, -0.05, 0);
 
-    // Animate ONLY currently visible 3D environment to save GPU cycles
     if (props.environment === 0) {
       const e = reactorEnv;
-      e.coreMesh.rotation.y += dt * (0.4 + cpuN * 1.6);
-      e.coreMesh.scale.setScalar(0.95 + cpuN * 0.22);
-      e.ring1.rotation.x += dt * (0.6 + cpuN * 1.8);
-      e.ring1.rotation.y += dt * 0.4;
-      e.ring2.rotation.y -= dt * (0.5 + gpuDriver * 1.5);
-      e.ring2.rotation.z += dt * 0.35;
-      e.ring3.rotation.z -= dt * 0.3;
-      e.liquid.scale.y = Math.max(0.06, ramN);
-      e.liquid.position.y = -1.5 + e.liquid.scale.y * 1.5;
-      e.rotor.rotation.z -= dt * (1.5 + gpuDriver * 8.0 + heatN * 3.0);
+      e.coreMesh.rotation.y += dt * (0.45 + cpuN * 1.8);
+      e.coreMesh.rotation.x += dt * (0.2 + cpuN * 0.6);
+      e.coreMesh.scale.setScalar(0.95 + cpuN * 0.24);
+      e.coreCage.rotation.y -= dt * 0.35;
+      e.coreAuraA.scale.setScalar((5.4 + cpuN * 2.5 + Math.sin(simTime * 3.2) * 0.3) * props.energyIntensity);
+      e.coreAuraB.scale.setScalar((3.0 + gpuDriver * 1.4) * props.energyIntensity);
+      e.statorGroup.rotation.z += dt * (0.08 + cpuN * 0.25);
+      e.holoDial.rotation.z -= dt * (0.22 + cpuN * 0.65);
+      e.floorDial.rotation.z += dt * 0.14;
+      e.ring1.rotation.x += dt * (0.45 + cpuN * 1.4);
+      e.ring1.rotation.y += dt * 0.35;
+      e.ring2.rotation.y -= dt * (0.45 + gpuDriver * 1.3);
+      e.ring2.rotation.z += dt * 0.3;
+      e.ring3.rotation.z -= dt * 0.25;
+      e.ring3.rotation.x += dt * 0.18;
+
+      e.arcLines.forEach((ln) => {
+        const pos = ln.geometry.attributes.position.array;
+        const amp = 0.08 + cpuN * 0.22;
+        for (let p = 0; p <= 20; p++) {
+          const frac = p / 20;
+          const a = simTime * (1.8 + ln.userData.seed * 0.4) + frac * Math.PI * 1.4 + ln.userData.seed;
+          const rad = 1.28 + Math.sin(frac * Math.PI) * 0.48 + Math.sin(frac * 17.0 + simTime * 14.0 + ln.userData.seed) * amp;
+          pos[p * 3] = Math.cos(a) * rad;
+          pos[p * 3 + 1] = Math.sin(a) * rad * Math.cos(ln.userData.seed);
+          pos[p * 3 + 2] = Math.sin(a * 1.3) * Math.sin(ln.userData.seed) * rad * 0.65;
+        }
+        ln.geometry.attributes.position.needsUpdate = true;
+      });
+
+      const fill = Math.max(0.06, ramN);
+      e.liquid.scale.y = fill;
+      e.liquid.position.y = -1.18 + fill * 1.18;
+      e.meniscus.position.y = -1.18 + fill * 2.36;
+      e.tankGlow.position.y = e.meniscus.position.y;
+      e.rotor.rotation.z -= dt * (2.2 + gpuDriver * 9.5 + heatN * 3.5);
+      e.turbineGlow.material.opacity = 0.35 + gpuDriver * 0.52;
       e.coreBars.forEach((bar, idx) => {
         const cv = (tel.perCore[idx % Math.max(1, tel.perCore.length)] ?? tel.cpuPct) / 100.0;
-        const h = 0.35 + cv * 2.4;
+        const h = 0.30 + cv * 2.05;
         bar.scale.y = h;
-        bar.position.y = -1.2 + h * 0.5;
+        bar.position.y = -2.85 + h * 0.5;
       });
     } else if (props.environment === 1) {
       const e = cyberEnv;
-      e.towers.forEach((t, i) => {
-        const pulse = 1.0 + Math.sin(simTime * (1 + cpuN * 3) + t.userData.phase) * 0.14 * (0.2 + cpuN);
-        t.scale.y = t.userData.baseH * pulse;
-        t.position.y = -4.0 + t.scale.y * 0.5;
+      e.towers.forEach((t) => {
+        const pulse = 1.0 + Math.sin(simTime * (1.2 + cpuN * 2.8) + t.userData.phase) * 0.08 * (0.15 + cpuN);
+        t.scale.y = pulse;
       });
+      e.holoA.position.y = 1.25 + Math.sin(simTime * 1.3) * 0.22;
+      e.holoB.position.y = 1.55 + Math.cos(simTime * 1.1) * 0.22;
       e.streams.forEach((s) => {
-        s.position.x += s.userData.dir * s.userData.speed * netSpeed * dt * 0.6;
-        if (s.position.x > 11) s.position.x = -11;
-        if (s.position.x < -11) s.position.x = 11;
+        s.position.x += s.userData.dir * s.userData.speed * netSpeed * dt * 0.72;
+        if (s.position.x > 12) s.position.x = -12;
+        if (s.position.x < -12) s.position.x = 12;
       });
     } else if (props.environment === 2) {
       const e = spaceEnv;
-      e.planet.rotation.y += dt * (0.2 + cpuN * 0.5);
-      e.radar.rotation.z -= dt * (0.8 + gpuDriver * 2.0);
-      e.eqRing.rotation.z += dt * 0.25;
+      e.planet.rotation.y += dt * (0.18 + cpuN * 0.45);
+      e.planetWire.rotation.y -= dt * 0.1;
+      e.ringHolo.rotation.z += dt * (0.15 + ramN * 0.3);
+      e.radar.rotation.z -= dt * (0.9 + gpuDriver * 2.2);
+      e.eqRing.rotation.z += dt * 0.2;
       e.sats.forEach((s, idx) => {
-        const a = simTime * (0.4 + idx * 0.15 + cpuN * 0.5) + s.userData.offset;
-        s.position.set(
-          Math.cos(a) * s.userData.radius,
-          Math.sin(a * 1.4) * s.userData.tilt * 2.2,
-          Math.sin(a) * s.userData.radius
-        );
-        s.rotation.y += dt * 1.5;
+        const a = simTime * (0.45 + idx * 0.14 + cpuN * 0.55) + s.userData.offset;
+        const v = new THREE.Vector3(Math.cos(a) * s.userData.radius, Math.sin(a) * s.userData.radius, 0);
+        v.applyEuler(new THREE.Euler(s.userData.tiltX, s.userData.tiltY, 0));
+        v.y += 0.3;
+        s.position.copy(v);
+        s.lookAt(0, 0.3, 0);
       });
     } else if (props.environment === 3) {
       const e = matrixEnv;
-      e.die.rotation.y += dt * (0.2 + cpuN * 0.8);
+      e.die.rotation.y += dt * (0.35 + cpuN * 1.1);
+      e.dieCage.rotation.y -= dt * 0.45;
       e.nodes.forEach((n, i) => {
         const cv = tel.perCore.length ? (tel.perCore[i % tel.perCore.length] / 100.0) : cpuN;
-        const h = 0.25 + (0.4 + 0.6 * Math.sin(simTime * 2.2 + n.userData.phase) * 0.5) * (0.4 + cv * 2.5);
-        n.scale.y = Math.max(0.2, h);
-        n.position.y = -2.2 + n.scale.y * 0.5;
+        const h = 0.26 + (0.45 + 0.55 * Math.sin(simTime * 2.4 + n.userData.phase)) * (0.35 + cv * 2.15);
+        n.scale.y = Math.max(0.22, h);
+        n.position.y = -2.3 + n.scale.y * 0.5;
       });
     } else if (props.environment === 4) {
       const e = mechEnv;
-      const spd = 0.35 + cpuN * 2.2;
+      const spd = 0.38 + cpuN * 2.1;
       e.mainGear.rotation.z += dt * spd;
-      e.subA.rotation.z -= dt * spd * 1.6;
-      e.subB.rotation.z -= dt * spd * 1.33;
-      e.flywheel.rotation.y += dt * spd * 0.9;
+      e.subA.rotation.z -= dt * spd * (20 / 12);
+      e.subB.rotation.z -= dt * spd * (20 / 14);
+      e.backGear.rotation.z -= dt * spd * 0.45;
+      e.gimbalA.rotation.y += dt * spd * 0.7;
+      e.gimbalA.rotation.x += dt * 0.28;
+      e.flywheel.rotation.y += dt * spd * 1.2;
     } else if (props.environment === 5) {
       const e = netEnv;
-      e.globe.rotation.y += dt * (0.25 + netSpeed * 0.2);
+      e.globe.rotation.y += dt * (0.22 + netSpeed * 0.16);
+      e.eqScan.rotation.z -= dt * 0.25;
       e.packets.forEach((pk) => {
-        pk.userData.t = (pk.userData.t + dt * 0.35 * netSpeed) % 1.0;
-        const va = e.dirs[pk.userData.a], vb = e.dirs[pk.userData.b];
-        pk.position.lerpVectors(va, vb, pk.userData.t);
+        pk.userData.t = (pk.userData.t + dt * 0.42 * netSpeed * pk.userData.dir + 1.0) % 1.0;
+        pk.userData.curve.getPoint(pk.userData.t, pk.position);
       });
     } else if (props.environment === 6) {
       const e = hwEnv;
-      e.g.rotation.y = Math.sin(simTime * 0.25) * 0.22 + mouseX * 0.15;
-      e.fanL.rotation.z -= dt * (2.5 + gpuDriver * 8.0);
-      e.fanR.rotation.z -= dt * (2.5 + gpuDriver * 8.0);
+      e.g.rotation.y = Math.sin(simTime * 0.25) * 0.20 + mouseX * 0.14;
+      e.cpuSocket.children[2].rotation.z += dt * (0.8 + cpuN * 2.4);
+      e.fanL.rotation.z -= dt * (3.0 + gpuDriver * 9.0);
+      e.fanR.rotation.z -= dt * (3.0 + gpuDriver * 9.0);
+      const fill = Math.max(0.08, ramN);
+      e.distroLiquid.scale.y = fill;
+      e.distroLiquid.position.y = -0.71 + fill * 0.99;
       e.dimms.forEach((d, i) => {
         const threshold = (i + 1) * 0.25;
-        const fill = Math.max(0.25, Math.min(1.0, ramN * 1.25));
-        d.scale.y = ramN >= threshold - 0.2 ? fill : 0.3;
+        const barFill = Math.max(0.22, Math.min(1.0, ramN * 1.22));
+        d.scale.y = ramN >= threshold - 0.18 ? barFill : 0.28;
       });
+      const coolCol = new THREE.Color().copy(c1).lerp(new THREE.Color(0xf97316), heatN * 0.78);
+      e.coolantMat.color.copy(coolCol);
+      const ioPulse = 0.5 + 0.5 * Math.sin(simTime * 8.0) * Math.min(1, (tel.diskReadBps + tel.diskWriteBps) / 5000000);
+      e.ssd.material.opacity = 0.45 + ioPulse * 0.5;
     } else if (props.environment === 7) {
       const e = darkEnv;
-      e.halo.rotation.z += dt * (0.2 + cpuN * 0.8);
-      e.disk1.rotation.z -= dt * 0.3;
+      e.accretionDisc.rotation.z -= dt * (0.28 + cpuN * 0.65);
+      e.lensingHalo.rotation.z += dt * 0.16;
+      e.haloAura.scale.setScalar((7.4 + cpuN * 2.4 + Math.sin(simTime * 2.1) * 0.35) * props.energyIntensity);
+      e.disk1.rotation.z -= dt * 0.28;
       e.disk2.rotation.x += dt * 0.18;
     }
 
-    // Weather / Particle system (budgeted by perfProfile * particleDensity)
     const activeCount = Math.min(MAX_PARTICLES, Math.floor(prof.particles * props.particleDensity));
     pGeo.setDrawRange(0, activeCount);
     const posArr = pGeo.attributes.position.array;
@@ -1260,12 +2330,10 @@
     }
     pGeo.attributes.position.needsUpdate = true;
 
-    // Static lightning flash on Lighting / Weather = 2
     if (props.weatherEffect === 2 && Math.random() < (0.015 + cpuN * 0.04)) {
       keyLight.intensity += 4.5;
     }
 
-    // Interactive click ripples
     for (let i = ripples.length - 1; i >= 0; i--) {
       const r = ripples[i];
       r.userData.age += dt;
@@ -1273,9 +2341,7 @@
       r.scale.setScalar(1 + t * 5.2);
       r.material.opacity = Math.max(0, 0.9 - t * 1.1);
       if (t > 0.85) {
-        scene.remove(r);
-        r.material.dispose();
-        ripples.splice(i, 1);
+        scene.remove(r); r.material.dispose(); ripples.splice(i, 1);
       }
     }
 

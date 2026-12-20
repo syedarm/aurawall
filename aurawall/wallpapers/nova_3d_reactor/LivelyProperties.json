@@ -46,15 +46,17 @@
   },
   "colorPalette": {
     "type": "dropdown",
-    "text": "Color Preset",
+    "text": "Visual Preset",
     "value": 0,
     "items": [
-      "Reactor Cyan",
-      "Cyber Neon",
-      "Matrix Bio Green",
-      "Quantum Violet",
-      "Thermal Amber",
-      "Crimson Surge"
+      "NOVA Default",
+      "Cyan Reactor",
+      "Blue Plasma",
+      "Purple Core",
+      "Emerald Energy",
+      "Red Alert",
+      "Minimal Dark",
+      "Ultra Cinematic"
     ]
   },
   "lightingMode": {
@@ -112,6 +114,14 @@
     "text": "Secondary Energy Color",
     "value": "#A855F7"
   },
+  "energyIntensity": {
+    "type": "slider",
+    "text": "Reactor Energy Intensity",
+    "min": 0.4,
+    "max": 1.8,
+    "step": 0.1,
+    "value": 1.0
+  },
   "animSpeed": {
     "type": "slider",
     "text": "Animation Speed",
@@ -138,8 +148,8 @@
   },
   "hdrHud": {
     "type": "label",
-    "value": "Holographic HUD & Widgets",
-    "text": "Holographic HUD & Widgets"
+    "value": "Control Room HUD & Graphs",
+    "text": "Control Room HUD & Graphs"
   },
   "hudStyle": {
     "type": "dropdown",
@@ -147,28 +157,61 @@
     "value": 1,
     "items": [
       "Minimal",
-      "Tactical",
+      "Tactical Control Room",
       "Glass Panels",
       "Circular Radials",
       "Hidden (3D Only)"
     ]
   },
+  "historyWindow": {
+    "type": "dropdown",
+    "text": "Graph History Window",
+    "value": 1,
+    "items": [
+      "30 Seconds",
+      "1 Minute",
+      "5 Minutes",
+      "15 Minutes"
+    ]
+  },
+  "tempUnit": {
+    "type": "dropdown",
+    "text": "Temperature Unit",
+    "value": 0,
+    "items": [
+      "Celsius (°C)",
+      "Fahrenheit (°F)"
+    ]
+  },
   "hudScale": {
     "type": "slider",
     "text": "HUD Scale",
-    "min": 0.7,
+    "min": 0.75,
     "max": 1.35,
     "step": 0.05,
     "value": 1.0
   },
+  "hudOpacity": {
+    "type": "slider",
+    "text": "Panel Transparency",
+    "min": 0.4,
+    "max": 0.96,
+    "step": 0.02,
+    "value": 0.82
+  },
+  "showIdentity": {
+    "type": "checkbox",
+    "text": "Show System Identity Header",
+    "value": true
+  },
   "showCpu": {
     "type": "checkbox",
-    "text": "Show CPU Telemetry",
+    "text": "Show CPU Telemetry Wing",
     "value": true
   },
   "showGpu": {
     "type": "checkbox",
-    "text": "Show GPU Telemetry",
+    "text": "Show GPU Telemetry Wing",
     "value": true
   },
   "showRam": {
@@ -183,7 +226,7 @@
   },
   "showStorage": {
     "type": "checkbox",
-    "text": "Show Storage Drives",
+    "text": "Show Storage Matrix",
     "value": true
   },
   "showProcesses": {
@@ -193,7 +236,7 @@
   },
   "showClock": {
     "type": "checkbox",
-    "text": "Show Clock & System Health",
+    "text": "Show Clock & Status Strip",
     "value": true
   }
 }
