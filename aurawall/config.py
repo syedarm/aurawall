@@ -214,9 +214,10 @@ def discover_builtin_wallpapers() -> list[WallpaperItem]:
     priority = {
         "builtin:nova_3d_reactor": 0,
         "builtin:mastery_hacker": 1,
-        "builtin:neon_orbital_3d": 2,
-        "builtin:matrix_rain": 3,
-        "builtin:cyberpunk_rain": 4,
+        "builtin:phantom_breach": 2,
+        "builtin:neon_orbital_3d": 3,
+        "builtin:matrix_rain": 4,
+        "builtin:cyberpunk_rain": 5,
     }
     items.sort(key=lambda w: (priority.get(w.id, 99), w.title.lower()))
     return items
