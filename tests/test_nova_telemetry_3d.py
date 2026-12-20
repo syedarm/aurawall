@@ -171,6 +171,18 @@ def test_windows_workerw_zorder_preserves_icons_and_recovers() -> None:
     embedder.maintain_desktop_layer()
     assert any(c.args[:2] == (9999, wall_workerw) for c in mock_u32.SetParent.call_args_list)
 
+    # Pass 2 recovery: finds WorkerW even if previously above icon_workerw in Z-order
+    def fake_find_ex_above(parent, after, cls, _title):
+        if parent == icon_workerw and cls == "SHELLDLL_DefView":
+            return defview
+        if parent == 0 and cls == "WorkerW" and after == 0:
+            return wall_workerw
+        return 0
+
+    mock_u32.FindWindowExW.side_effect = fake_find_ex_above
+    p2, s2 = embedder._find_workerw()
+    assert p2 == wall_workerw and s2 == defview
+
 
 def test_video_codec_hint_and_av1_webengine_routing(tmp_path: Path, monkeypatch) -> None:
     _ensure_app()
@@ -257,11 +269,19 @@ def test_ffmpeg_bundled_audio_volume_and_linux_xfce_icons_overlay(tmp_path: Path
     overlay.close()
 
     monkeypatch.setattr("aurawall.backends.linux_desktop.LinuxDesktopEmbedder._load_x11", staticmethod(lambda: None))
+    hint_calls: list[tuple[int, str]] = []
     kali = PlatformInfo("linux", "kali", "XFCE", "x11")
     embedder = LinuxDesktopEmbedder(kali)
+    monkeypatch.setattr(
+        embedder,
+        "_apply_x11_desktop_hints",
+        lambda wid, window_type="_NET_WM_WINDOW_TYPE_DESKTOP": hint_calls.append((wid, window_type)),
+    )
     dummy = QWidget()
     embedder.attach(dummy, QRect(0, 0, 1280, 720))
     assert embedder._icons_overlay is not None
+    assert hint_calls[0][1] == "_NET_WM_WINDOW_TYPE_DESKTOP"
+    assert any(wt == "_NET_WM_WINDOW_TYPE_NORMAL" for _wid, wt in hint_calls)
     embedder.detach(dummy)
     assert embedder._icons_overlay is None
 

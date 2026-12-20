@@ -104,6 +104,7 @@ class WallpaperManager(QObject):
                 screen_name=SPAN_KEY,
                 mouse_interaction=self.config.mouse_interaction,
             )
+            win.layer_sync_requested.connect(self.embedder.maintain_desktop_layer)
             win.set_paused(self._is_window_paused(SPAN_KEY))
             self._windows[SPAN_KEY] = win
             self.config.active_wallpapers[SPAN_KEY] = item.id
@@ -145,6 +146,7 @@ class WallpaperManager(QObject):
                 screen_name=sname,
                 mouse_interaction=self.config.mouse_interaction,
             )
+            win.layer_sync_requested.connect(self.embedder.maintain_desktop_layer)
             win.set_paused(self._is_window_paused(sname))
             self._windows[sname] = win
             self.config.active_wallpapers[sname] = item.id

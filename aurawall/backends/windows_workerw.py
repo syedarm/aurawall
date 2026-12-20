@@ -32,6 +32,7 @@ WS_EX_TRANSPARENT = 0x00000020
 SW_SHOW = 5
 SW_SHOWNA = 8
 HWND_BOTTOM = 1
+GW_HWNDNEXT = 2
 SWP_NOSIZE = 0x0001
 SWP_NOMOVE = 0x0002
 SWP_NOZORDER = 0x0004
@@ -100,6 +101,34 @@ class WindowsWorkerWEmbedder(DesktopEmbedder):
     def _has_defview(self, hwnd: int) -> bool:
         return bool(hwnd and self._user32.FindWindowExW(hwnd, 0, "SHELLDLL_DefView", None))
 
+    def _is_explorer_desktop_workerw(self, candidate: int, progman: int, top_handle: int) -> bool:
+        if not candidate or candidate == top_handle or self._has_defview(candidate):
+            return False
+        if isinstance(self._user32, ctypes.WinDLL):
+            p_cand = wintypes.DWORD(0)
+            p_prog = wintypes.DWORD(0)
+            self._user32.GetWindowThreadProcessId(candidate, ctypes.byref(p_cand))
+            self._user32.GetWindowThreadProcessId(progman, ctypes.byref(p_prog))
+            if p_prog.value and p_cand.value and p_cand.value != p_prog.value:
+                return False
+            rect = wintypes.RECT()
+            if self._user32.GetWindowRect(candidate, ctypes.byref(rect)):
+                if (rect.right - rect.left) < 200 or (rect.bottom - rect.top) < 200:
+                    return False
+        return True
+
+    def _is_window_behind(self, target: int, anchor: int) -> bool:
+        if not target or not anchor or not isinstance(self._user32, ctypes.WinDLL):
+            return False
+        cur = anchor
+        for _ in range(64):
+            cur = self._user32.GetWindow(cur, GW_HWNDNEXT)
+            if not cur:
+                return False
+            if cur == target:
+                return True
+        return False
+
     def _probe_workerw(self, progman: int) -> tuple[int | None, int | None, int | None, str]:
         """Locate the WorkerW or Progman surface strictly behind SHELLDLL_DefView icons."""
         holder: dict[str, int | None] = {"workerw": None, "shell": None, "shell_parent": None}
@@ -112,7 +141,7 @@ class WindowsWorkerWEmbedder(DesktopEmbedder):
             holder["shell"] = shell_view
             holder["shell_parent"] = top_handle
             if top_handle != progman:
-                # Find the next top-level WorkerW behind the icon container (top_handle)
+                # Pass 1: find Explorer desktop WorkerW strictly after top_handle
                 cursor = top_handle
                 seen: set[int] = {top_handle}
                 for _ in range(32):
@@ -120,7 +149,19 @@ class WindowsWorkerWEmbedder(DesktopEmbedder):
                     if not nxt or nxt in seen:
                         break
                     seen.add(nxt)
-                    if not self._has_defview(nxt):
+                    if self._is_explorer_desktop_workerw(nxt, progman, top_handle):
+                        holder["workerw"] = nxt
+                        return False
+                    cursor = nxt
+                # Pass 2: recover an Explorer desktop WorkerW even if previously raised above top_handle
+                cursor = 0
+                seen2: set[int] = {top_handle}
+                for _ in range(48):
+                    nxt = self._user32.FindWindowExW(0, cursor, "WorkerW", None)
+                    if not nxt or nxt in seen2:
+                        break
+                    seen2.add(nxt)
+                    if self._is_explorer_desktop_workerw(nxt, progman, top_handle):
                         holder["workerw"] = nxt
                         return False
                     cursor = nxt
@@ -227,7 +268,7 @@ class WindowsWorkerWEmbedder(DesktopEmbedder):
                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
                 )
                 anchor = self._shell_hwnd if self._last_mode == "Progman-ChildWorkerW" else self._shell_parent
-                if anchor and self._workerw:
+                if anchor and self._workerw and not self._is_window_behind(self._workerw, anchor):
                     self._user32.SetWindowPos(
                         self._workerw,
                         anchor,
@@ -235,7 +276,7 @@ class WindowsWorkerWEmbedder(DesktopEmbedder):
                         0,
                         0,
                         0,
-                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
                     )
         except Exception:
             pass

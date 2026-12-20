@@ -74,8 +74,10 @@ class LinuxDesktopEmbedder(DesktopEmbedder):
         except Exception:
             pass
 
-    def _set_x11_atoms_native(self, win_id: int) -> None:
-        """Set _NET_WM_WINDOW_TYPE_DESKTOP and desktop _NET_WM_STATE via libX11 directly."""
+    def _set_x11_atoms_native(
+        self, win_id: int, window_type: str = "_NET_WM_WINDOW_TYPE_DESKTOP"
+    ) -> None:
+        """Set EWMH window type and desktop _NET_WM_STATE via libX11 directly."""
         if self._x11 is None:
             return
         try:
@@ -88,7 +90,7 @@ class LinuxDesktopEmbedder(DesktopEmbedder):
                 xa_atom = ctypes.c_ulong(4)
 
                 atom_type = self._x11.XInternAtom(dpy_p, b"_NET_WM_WINDOW_TYPE", False)
-                atom_desktop = self._x11.XInternAtom(dpy_p, b"_NET_WM_WINDOW_TYPE_DESKTOP", False)
+                atom_desktop = self._x11.XInternAtom(dpy_p, window_type.encode("ascii"), False)
                 type_arr = (ctypes.c_ulong * 1)(atom_desktop)
                 self._x11.XChangeProperty(
                     dpy_p,
@@ -127,9 +129,11 @@ class LinuxDesktopEmbedder(DesktopEmbedder):
         except Exception:
             pass
 
-    def _apply_x11_desktop_hints(self, win_id: int) -> None:
-        """Set _NET_WM_WINDOW_TYPE_DESKTOP and desktop states via libX11 + xprop/wmctrl."""
-        self._set_x11_atoms_native(win_id)
+    def _apply_x11_desktop_hints(
+        self, win_id: int, window_type: str = "_NET_WM_WINDOW_TYPE_DESKTOP"
+    ) -> None:
+        """Set EWMH window type and below/sticky states via libX11 + xprop/wmctrl."""
+        self._set_x11_atoms_native(win_id, window_type=window_type)
         if self._has_xprop:
             try:
                 subprocess.run(
@@ -142,7 +146,7 @@ class LinuxDesktopEmbedder(DesktopEmbedder):
                         "32a",
                         "-set",
                         "_NET_WM_WINDOW_TYPE",
-                        "_NET_WM_WINDOW_TYPE_DESKTOP",
+                        window_type,
                     ],
                     check=False,
                     stdout=subprocess.DEVNULL,
@@ -209,31 +213,43 @@ class LinuxDesktopEmbedder(DesktopEmbedder):
             pass
 
     def _ensure_xfce_icons_overlay(self, fallback_geometry: "QRect") -> None:
-        """Show a clickable transparent ~/Desktop icon layer above live wallpaper on Kali/XFCE."""
+        """Show a clickable transparent ~/Desktop icon layer in EWMH below-normal layer (always above DESKTOP videos)."""
         if self.platform_info.session_type != "x11" or "xfce" not in self.platform_info.desktop_env.lower():
             return
-        if self._icons_overlay is not None:
-            return
-        from PySide6.QtCore import Qt
-        from PySide6.QtGui import QGuiApplication
-        from aurawall.ui.linux_icons_overlay import LinuxDesktopIconsOverlay
+        if self._icons_overlay is None:
+            from PySide6.QtCore import Qt
+            from PySide6.QtGui import QGuiApplication
+            from aurawall.ui.linux_icons_overlay import LinuxDesktopIconsOverlay
 
-        primary = QGuiApplication.primaryScreen()
-        geo = primary.geometry() if primary is not None else fallback_geometry
-        overlay = LinuxDesktopIconsOverlay()
-        overlay.setWindowFlags(
-            Qt.WindowType.FramelessWindowHint
-            | Qt.WindowType.WindowStaysOnBottomHint
-            | Qt.WindowType.WindowDoesNotAcceptFocus
-        )
-        if hasattr(Qt.WidgetAttribute, "WA_X11NetWmWindowTypeDesktop"):
-            overlay.setAttribute(Qt.WidgetAttribute.WA_X11NetWmWindowTypeDesktop, True)
-        overlay.setGeometry(geo)
-        xid = int(overlay.winId())
-        self._apply_x11_desktop_hints(xid)
-        overlay.show()
-        self._icons_overlay = overlay
-        self._icons_xid = xid
+            primary = QGuiApplication.primaryScreen()
+            geo = primary.geometry() if primary is not None else fallback_geometry
+            overlay = LinuxDesktopIconsOverlay()
+            # Use NORMAL + WindowStaysOnBottomHint (_NET_WM_STATE_BELOW), NOT DESKTOP type:
+            # EWMH stacks NORMAL+BELOW strictly above DESKTOP wallpapers (including videos)
+            # and strictly below all normal app windows and panels.
+            overlay.setWindowFlags(
+                Qt.WindowType.FramelessWindowHint
+                | Qt.WindowType.WindowStaysOnBottomHint
+                | Qt.WindowType.WindowDoesNotAcceptFocus
+            )
+            overlay.setGeometry(geo)
+            xid = int(overlay.winId())
+            self._apply_x11_desktop_hints(xid, window_type="_NET_WM_WINDOW_TYPE_NORMAL")
+            overlay.show()
+            self._icons_overlay = overlay
+            self._icons_xid = xid
+        elif self._icons_xid is not None:
+            self._apply_x11_desktop_hints(self._icons_xid, window_type="_NET_WM_WINDOW_TYPE_NORMAL")
+        if self._icons_overlay is not None:
+            self._icons_overlay.raise_()
+
+    def _post_attach_sync(self, win_id: int) -> None:
+        self._apply_x11_desktop_hints(win_id, window_type="_NET_WM_WINDOW_TYPE_DESKTOP")
+        if self._icons_xid is not None:
+            self._apply_x11_desktop_hints(self._icons_xid, window_type="_NET_WM_WINDOW_TYPE_NORMAL")
+        self.keep_desktop_layer_on_top_of_static_bg()
+        if self._icons_overlay is not None:
+            self._icons_overlay.raise_()
 
     def attach(
         self,
@@ -265,12 +281,13 @@ class LinuxDesktopEmbedder(DesktopEmbedder):
             win_id = int(window.winId())
             if win_id not in self._attached_xids:
                 self._attached_xids.append(win_id)
-            self._apply_x11_desktop_hints(win_id)
+            self._apply_x11_desktop_hints(win_id, window_type="_NET_WM_WINDOW_TYPE_DESKTOP")
             if not mouse_interaction:
                 self._apply_xfixes_passthrough(win_id)
             window.show()
             self._ensure_xfce_icons_overlay(screen_geometry)
-            QTimer.singleShot(120, lambda wid=win_id: (self._apply_x11_desktop_hints(wid), self.keep_desktop_layer_on_top_of_static_bg()))
+            QTimer.singleShot(120, lambda wid=win_id: self._post_attach_sync(wid))
+            QTimer.singleShot(500, lambda wid=win_id: self._post_attach_sync(wid))
         else:
             window.show()
             window.lower()

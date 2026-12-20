@@ -212,6 +212,8 @@ class _CoverMediaWidget(QWidget):
 class WallpaperWindow(QWidget):
     """Frameless window that renders a live wallpaper with Lively compatibility."""
 
+    layer_sync_requested = Signal()
+
     def __init__(
         self,
         item: WallpaperItem,
@@ -373,8 +375,10 @@ class WallpaperWindow(QWidget):
         if cached_path.suffix.lower() == ".webm" and HAS_WEBENGINE:
             self._tried_web_video_fallback = True
             self._start_web_video_player(cached_path)
+            self.layer_sync_requested.emit()
             return
         self._start_qt_video_player(cached_path)
+        self.layer_sync_requested.emit()
 
     def _on_transcode_failed(self, err: str) -> None:
         self._transcode_task = None
@@ -532,6 +536,7 @@ if (!{("true" if self._paused else "false")}) {{
         if not self._web_video_mode:
             for name, val in self._initial_properties.items():
                 self.send_property(name, val)
+        self.layer_sync_requested.emit()
 
     def _apply_web_filters(self) -> None:
         if self._webview is None or not self._web_loaded:
