@@ -124,13 +124,13 @@ def test_scheduler_and_studio_builder(tmp_path: Path) -> None:
         id="r1",
         name="Current Phase",
         mode="day_phase",
-        wallpaper_id="builtin:solar_horizon",
+        wallpaper_id="builtin:neon_orbital_3d",
         day_phase=current_day_phase(),
         enabled=True,
     )
     db.save_schedule(rule)
     picked = sched.evaluate_now(force=True)
-    assert picked == "builtin:solar_horizon"
+    assert picked == "builtin:neon_orbital_3d"
     sched.stop()
 
     studio_item = build_studio_wallpaper(

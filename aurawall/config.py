@@ -211,7 +211,13 @@ def discover_builtin_wallpapers() -> list[WallpaperItem]:
         item = parse_wallpaper_directory(entry, item_id=f"builtin:{entry.name}", builtin=True)
         if item is not None:
             items.append(item)
-    items.sort(key=lambda w: (0 if w.id == "builtin:nova_3d_reactor" else 1, w.title.lower()))
+    priority = {
+        "builtin:nova_3d_reactor": 0,
+        "builtin:neon_orbital_3d": 1,
+        "builtin:matrix_rain": 2,
+        "builtin:cyberpunk_rain": 3,
+    }
+    items.sort(key=lambda w: (priority.get(w.id, 99), w.title.lower()))
     return items
 
 

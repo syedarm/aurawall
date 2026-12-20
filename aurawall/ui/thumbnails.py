@@ -145,27 +145,6 @@ def _draw_neon_3d_thumb(p: QPainter) -> None:
         p.drawEllipse(THUMB_W // 2 - r, THUMB_H // 2 - r // 2 - i * 3, r * 2, r)
 
 
-def _draw_solar_horizon_thumb(p: QPainter) -> None:
-    g = QLinearGradient(0, 0, 0, THUMB_H * 0.78)
-    g.setColorAt(0.0, QColor("#24163D"))
-    g.setColorAt(1.0, QColor("#E85D75"))
-    p.fillRect(0, 0, THUMB_W, THUMB_H, g)
-    p.setPen(Qt.PenStyle.NoPen)
-    p.setBrush(QColor("#FFBE0B"))
-    p.drawEllipse(THUMB_W // 2 - 36, THUMB_H // 2 - 32, 72, 72)
-    path = QPainterPath()
-    path.moveTo(0, THUMB_H)
-    path.lineTo(0, THUMB_H * 0.72)
-    path.lineTo(THUMB_W * 0.3, THUMB_H * 0.58)
-    path.lineTo(THUMB_W * 0.62, THUMB_H * 0.70)
-    path.lineTo(THUMB_W * 0.85, THUMB_H * 0.55)
-    path.lineTo(THUMB_W, THUMB_H * 0.68)
-    path.lineTo(THUMB_W, THUMB_H)
-    path.closeSubpath()
-    p.setBrush(QColor("#160D26"))
-    p.drawPath(path)
-
-
 def _draw_cyberpunk_rain_thumb(p: QPainter) -> None:
     g = QLinearGradient(0, 0, 0, THUMB_H)
     g.setColorAt(0.0, QColor("#070412"))
@@ -332,8 +311,6 @@ def render_qimage_sync(item: WallpaperItem) -> QImage:
         _draw_fluid_particles_thumb(painter)
     elif item.id == "builtin:neon_orbital_3d":
         _draw_neon_3d_thumb(painter)
-    elif item.id == "builtin:solar_horizon":
-        _draw_solar_horizon_thumb(painter)
     elif item.id == "builtin:cyberpunk_rain":
         _draw_cyberpunk_rain_thumb(painter)
     elif item.id == "builtin:nova_3d_reactor":

@@ -101,7 +101,7 @@ def test_fluent_main_window_shell_and_shortcuts(tmp_path: Path, monkeypatch) -> 
 
     with patch.object(WallpaperManager, "list_screens", return_value=[]):
         win = MainWindow(mgr, cfg, info, db=db)
-        assert len(win.library) >= 7
+        assert len(win.library) >= 6
         assert win.stack.count() == 8
 
         # Switch pages via NavigationRail
