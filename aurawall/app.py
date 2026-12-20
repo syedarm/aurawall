@@ -6,6 +6,7 @@ import argparse
 import logging
 import os
 import sys
+import time
 
 if sys.platform.startswith("linux"):
     # Avoid QtWebEngine Chromium zygote/userns sandbox failures on Ubuntu 24.04+ and Kali
@@ -47,6 +48,11 @@ def parse_cli_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--screensaver", action="store_true", help="Launch fullscreen screensaver")
     parser.add_argument("--stop", action="store_true", help="Stop active wallpapers")
     parser.add_argument("--quit", action="store_true", help="Quit background wallpaper engine")
+    parser.add_argument(
+        "--restart",
+        action="store_true",
+        help="Quit any already-running background instance and start fresh",
+    )
     return parser.parse_args(argv)
 
 
@@ -81,6 +87,14 @@ def _apply_dark_palette(app: QApplication) -> None:
 
 
 def _forward_to_running_instance(args: argparse.Namespace) -> bool:
+    if args.restart:
+        if send_ipc_command({"action": "quit"}):
+            deadline = time.monotonic() + 4.0
+            while time.monotonic() < deadline:
+                time.sleep(0.15)
+                if not send_ipc_command({"action": "ping"}, timeout_ms=200):
+                    break
+        return False
     if args.quit:
         return send_ipc_command({"action": "quit"})
     if args.stop:
@@ -150,6 +164,7 @@ def main(argv: list[str] | None = None) -> int:
     ipc.start()
 
     def show_window() -> None:
+        window._refresh_all_views()
         window.showNormal()
         window.raise_()
         window.activateWindow()

@@ -12,7 +12,7 @@ fi
 
 for arg in "$@"; do
   case "$arg" in
-    --foreground|-h|--help|--stop|--quit|--pause|--resume|--screensaver|--apply|--setprop)
+    --foreground|-h|--help|--stop|--quit|--pause|--resume|--screensaver|--apply|--setprop|--restart)
       exec "$PY" "$ENTRY" "$@"
       ;;
   esac

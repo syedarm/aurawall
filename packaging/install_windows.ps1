@@ -5,7 +5,11 @@ Set-Location $Root
 
 Write-Host "=== NOVA Wallpaper (AuraWall) — Windows Installer ===" -ForegroundColor Cyan
 
-if (-not (Test-Path ".venv\Scripts\python.exe")) {
+if (Test-Path ".venv\Scripts\python.exe") {
+    Write-Host "[0/4] Stopping any running NOVA Wallpaper background instance..."
+    .\.venv\Scripts\python.exe main.py --quit 2>$null | Out-Null
+    Start-Sleep -Milliseconds 400
+} else {
     Write-Host "[1/4] Creating Python virtual environment..."
     python -m venv .venv
 }

@@ -30,7 +30,7 @@ from aurawall.models import WallpaperItem, WallpaperType
 
 THUMB_W = 480
 THUMB_H = 270
-RENDERER_VERSION = "v4"
+RENDERER_VERSION = "v6"
 
 # Cap in-memory QPixmapCache at 128 MB
 QPixmapCache.setCacheLimit(131072)
@@ -164,47 +164,141 @@ def _draw_cyberpunk_rain_thumb(p: QPainter) -> None:
 
 def _draw_nova_reactor_thumb(p: QPainter) -> None:
     g = QLinearGradient(0, 0, THUMB_W, THUMB_H)
-    g.setColorAt(0.0, QColor("#040814"))
-    g.setColorAt(0.5, QColor("#0A152E"))
-    g.setColorAt(1.0, QColor("#130926"))
+    g.setColorAt(0.0, QColor("#020612"))
+    g.setColorAt(0.5, QColor("#061326"))
+    g.setColorAt(1.0, QColor("#0B203D"))
     p.fillRect(0, 0, THUMB_W, THUMB_H, g)
 
     cx, cy = THUMB_W // 2, THUMB_H // 2
-    # Radial energy halo
-    halo = QRadialGradient(cx, cy, 130)
-    halo.setColorAt(0.0, QColor(56, 189, 248, 220))
-    halo.setColorAt(0.35, QColor(168, 85, 247, 130))
-    halo.setColorAt(1.0, QColor(4, 8, 20, 0))
+    # Radial electric-blue & ice-white plasma halo
+    halo = QRadialGradient(cx, cy, 136)
+    halo.setColorAt(0.0, QColor(224, 242, 254, 235))
+    halo.setColorAt(0.28, QColor(56, 189, 248, 195))
+    halo.setColorAt(0.65, QColor(2, 132, 199, 95))
+    halo.setColorAt(1.0, QColor(2, 6, 18, 0))
     p.fillRect(0, 0, THUMB_W, THUMB_H, halo)
 
-    # Containment rings
+    # Industrial containment chassis arc + gyro rings
     p.setBrush(Qt.BrushStyle.NoBrush)
-    p.setPen(QPen(QColor("#38BDF8"), 2.5))
-    p.drawEllipse(cx - 88, cy - 42, 176, 84)
-    p.setPen(QPen(QColor("#A855F7"), 2.0))
-    p.drawEllipse(cx - 62, cy - 78, 124, 156)
-    p.setPen(QPen(QColor(125, 211, 252, 140), 1.5))
-    p.drawEllipse(cx - 112, cy - 112, 224, 224)
+    p.setPen(QPen(QColor("#1E293B"), 7.0))
+    p.drawEllipse(cx - 108, cy - 108, 216, 216)
+    p.setPen(QPen(QColor("#38BDF8"), 2.4))
+    p.drawEllipse(cx - 90, cy - 42, 180, 84)
+    p.setPen(QPen(QColor("#0284C7"), 2.2))
+    p.drawEllipse(cx - 60, cy - 78, 120, 156)
+    p.setPen(QPen(QColor(186, 230, 253, 175), 1.4))
+    p.drawEllipse(cx - 114, cy - 114, 228, 228)
 
-    # Plasma core
+    # Fusion plasma nucleus
     p.setPen(Qt.PenStyle.NoPen)
-    p.setBrush(QColor("#7DD3FC"))
-    p.drawEllipse(cx - 26, cy - 26, 52, 52)
+    p.setBrush(QColor("#38BDF8"))
+    p.drawEllipse(cx - 28, cy - 28, 56, 56)
+    p.setBrush(QColor("#E0F2FE"))
+    p.drawEllipse(cx - 14, cy - 14, 28, 28)
 
-    # Side RAM glass tank & GPU core bars
+    # Side telemetry reservoir & GPU core bars
     p.setPen(QPen(QColor("#38BDF8"), 1.5))
-    p.setBrush(QColor(168, 85, 247, 160))
+    p.setBrush(QColor(14, 165, 233, 145))
     p.drawRoundedRect(46, 95, 22, 84, 5, 5)
-    p.setBrush(QColor(56, 189, 248, 180))
+    p.setBrush(QColor(125, 211, 252, 195))
     for i, bh in enumerate((38, 62, 50, 74)):
         p.drawRoundedRect(382 + i * 14, 178 - bh, 8, bh, 3, 3)
 
     # Corner holographic bracket accent
-    p.setPen(QPen(QColor(56, 189, 248, 180), 2))
+    p.setPen(QPen(QColor(56, 189, 248, 200), 2))
     p.drawLine(18, 18, 42, 18)
     p.drawLine(18, 18, 18, 42)
     p.drawLine(THUMB_W - 42, THUMB_H - 18, THUMB_W - 18, THUMB_H - 18)
     p.drawLine(THUMB_W - 18, THUMB_H - 42, THUMB_W - 18, THUMB_H - 18)
+
+
+def _draw_mastery_thumb(p: QPainter, item: WallpaperItem) -> None:
+    asset = Path(item.path).parent / "assets" / "mastery_base.jpg"
+    if asset.exists():
+        reader = QImageReader(str(asset))
+        reader.setAutoTransform(True)
+        bg = _crop_cover_image(reader.read())
+        if not bg.isNull():
+            p.drawImage(0, 0, bg)
+            # Subtle green matrix scan tint at edges
+            edge = QLinearGradient(0, 0, 0, THUMB_H)
+            edge.setColorAt(0.0, QColor(0, 255, 102, 22))
+            edge.setColorAt(0.85, QColor(0, 0, 0, 0))
+            edge.setColorAt(1.0, QColor(2, 10, 4, 90))
+            p.fillRect(0, 0, THUMB_W, THUMB_H, edge)
+            return
+
+    _draw_matrix_thumb(p)
+    p.setPen(QColor("#39FF7A"))
+    mono = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
+    mono.setPixelSize(18)
+    mono.setWeight(QFont.Weight.Bold)
+    p.setFont(mono)
+    p.drawText(QRect(24, 24, THUMB_W - 48, THUMB_H - 48), Qt.AlignmentFlag.AlignCenter, "MASTERY // HACK THE LIMITS")
+
+
+def _draw_phantom_thumb(p: QPainter, item: WallpaperItem) -> None:
+    assets_dir = Path(item.path).parent / "assets"
+    bg_path = assets_dir / "tactical_bg.jpg"
+    bust_path = assets_dir / "phantom_bust.jpg"
+
+    p.fillRect(0, 0, THUMB_W, THUMB_H, QColor("#06070B"))
+    if bg_path.exists():
+        r_bg = QImageReader(str(bg_path))
+        r_bg.setAutoTransform(True)
+        bg_img = _crop_cover_image(r_bg.read())
+        if not bg_img.isNull():
+            p.save()
+            p.setOpacity(0.36)
+            p.drawImage(0, 0, bg_img)
+            p.restore()
+
+    # Crimson + Kali Cyan dual threat aura
+    crimson_glow = QRadialGradient(THUMB_W * 0.5, THUMB_H * 0.45, 170)
+    crimson_glow.setColorAt(0.0, QColor(255, 42, 85, 165))
+    crimson_glow.setColorAt(0.55, QColor(0, 245, 212, 65))
+    crimson_glow.setColorAt(1.0, QColor(6, 7, 11, 0))
+    p.fillRect(0, 0, THUMB_W, THUMB_H, crimson_glow)
+
+    if bust_path.exists():
+        r_bust = QImageReader(str(bust_path))
+        r_bust.setAutoTransform(True)
+        bust_img = r_bust.read()
+        if not bust_img.isNull():
+            side = 204
+            scaled = bust_img.scaled(
+                side, side, Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation
+            )
+            bx = (THUMB_W - side) // 2
+            by = (THUMB_H - side) // 2 - 10
+            p.save()
+            clip = QPainterPath()
+            clip.addEllipse(bx + 10, by + 4, side - 20, side - 8)
+            p.setClipPath(clip)
+            p.drawImage(bx, by, scaled)
+            p.fillRect(bx, by, side, side, QColor(255, 36, 80, 28))
+            p.restore()
+
+    # Tilted orbital radar & threat rings framing emblem cleanly
+    cx, cy = THUMB_W // 2, THUMB_H // 2 - 10
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.setPen(QPen(QColor(255, 42, 85, 210), 2.0))
+    p.drawEllipse(cx - 122, cy - 34, 244, 68)
+    p.setPen(QPen(QColor(0, 245, 212, 175), 1.6))
+    p.drawEllipse(cx - 94, cy - 90, 188, 180)
+
+    # Bottom cyber command banner with valid fixed-width font (no tofu glyph boxes)
+    fade = QLinearGradient(0, THUMB_H - 54, 0, THUMB_H)
+    fade.setColorAt(0.0, QColor(6, 7, 11, 0))
+    fade.setColorAt(1.0, QColor(6, 7, 11, 242))
+    p.fillRect(0, THUMB_H - 54, THUMB_W, 54, fade)
+
+    p.setPen(QColor("#FF3B66"))
+    mono = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
+    mono.setPixelSize(14)
+    mono.setWeight(QFont.Weight.Bold)
+    p.setFont(mono)
+    p.drawText(QRect(0, THUMB_H - 34, THUMB_W, 24), Qt.AlignmentFlag.AlignCenter, "PHANTOM BREACH  //  RED-TEAM OPS")
 
 
 def _draw_generic_thumb(p: QPainter, item: WallpaperItem) -> None:
@@ -315,6 +409,10 @@ def render_qimage_sync(item: WallpaperItem) -> QImage:
         _draw_cyberpunk_rain_thumb(painter)
     elif item.id == "builtin:nova_3d_reactor":
         _draw_nova_reactor_thumb(painter)
+    elif item.id == "builtin:mastery_hacker":
+        _draw_mastery_thumb(painter, item)
+    elif item.id == "builtin:phantom_breach":
+        _draw_phantom_thumb(painter, item)
     else:
         _draw_generic_thumb(painter, item)
 

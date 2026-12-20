@@ -273,9 +273,9 @@ class HomeDashboardPage(QWidget):
         self._compat_banner.hide()
         self._vbox.addWidget(self._compat_banner)
 
-        # Quick Launch / Recently Used Visual Preview Strip
+        # Featured Cyber / Hacker & Recently Used Visual Preview Strip
         rec_hdr_row = QHBoxLayout()
-        rec_hdr = QLabel("Quick Launch & Recently Used")
+        rec_hdr = QLabel("Featured Hacker, 3D & Recent Wallpapers")
         rec_hdr.setFont(make_font(12.0, QFont.Weight.DemiBold))
         btn_all_lib = QPushButton("Browse All  →")
         btn_all_lib.setFlat(True)
@@ -342,8 +342,22 @@ class HomeDashboardPage(QWidget):
             if ch.widget():
                 ch.widget().deleteLater()
 
-        recent_ids = self.db.recent_ids(4)
-        rec_items = [by_id[rid] for rid in recent_ids if rid in by_id] or library[:4]
+        recent_ids = self.db.recent_ids(6)
+        featured_id = self._featured.id if self._featured else None
+        ordered_ids: list[str] = []
+        # Always surface flagship hacker themes visibly on Home alongside user recents
+        for fid in ("builtin:mastery_hacker", "builtin:phantom_breach", "builtin:neon_orbital_3d"):
+            if fid in by_id and fid != featured_id and fid not in ordered_ids and len(ordered_ids) < 2:
+                ordered_ids.append(fid)
+        for rid in recent_ids:
+            if rid in by_id and rid != featured_id and rid not in ordered_ids:
+                ordered_ids.append(rid)
+        for w in library:
+            if len(ordered_ids) >= 4:
+                break
+            if w.id != featured_id and w.id not in ordered_ids:
+                ordered_ids.append(w.id)
+        rec_items = [by_id[rid] for rid in ordered_ids[:4]] or library[:4]
         for it in rec_items[:4]:
             card = WallpaperCard(it, has_properties=bool(it.properties_path), parent=self)
             card.setFixedHeight(152)

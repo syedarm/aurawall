@@ -19,6 +19,10 @@ sudo apt-get install -y \
   libxcb-cursor0 libgl1 libegl1 libxkbcommon-x11-0 libnss3 libdbus-1-3
 
 echo "[2/5] Copying AuraWall to $INSTALL_DIR..."
+if [ -x "$INSTALL_DIR/.venv/bin/python" ] && [ -f "$INSTALL_DIR/main.py" ]; then
+  "$INSTALL_DIR/.venv/bin/python" "$INSTALL_DIR/main.py" --quit >/dev/null 2>&1 || true
+  sleep 0.4
+fi
 mkdir -p "$INSTALL_DIR" "$BIN_DIR" "$DESKTOP_DIR" "$AUTOSTART_DIR" "$ICON_DIR"
 cp -r "$REPO_ROOT/aurawall" "$INSTALL_DIR/"
 cp "$REPO_ROOT/main.py" "$REPO_ROOT/requirements.txt" "$INSTALL_DIR/"
@@ -36,7 +40,7 @@ PY="$INSTALL_DIR/.venv/bin/python"
 ENTRY="$INSTALL_DIR/main.py"
 for arg in "\$@"; do
   case "\$arg" in
-    --foreground|-h|--help|--stop|--quit|--pause|--resume|--screensaver|--apply|--setprop)
+    --foreground|-h|--help|--stop|--quit|--pause|--resume|--screensaver|--apply|--setprop|--restart)
       exec "\$PY" "\$ENTRY" "\$@"
       ;;
   esac

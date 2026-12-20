@@ -351,3 +351,46 @@ def test_per_monitor_screen_occupied_pause_and_screen_picker(tmp_path: Path, mon
     dlg._pick(MonitorLayout.PER_DISPLAY, "Display2", "Screen 2 (Display2)")
     assert dlg.chosen_layout == MonitorLayout.PER_DISPLAY
     assert dlg.chosen_target == "Display2"
+
+
+def test_hacker_themes_thumbs_home_surface_and_restart_cli(tmp_path: Path) -> None:
+    from aurawall.app import _forward_to_running_instance, parse_cli_args
+    from aurawall.database import LibraryDatabase
+    from aurawall.ui.nova_pages import HomeDashboardPage
+    from aurawall.ui.thumbnails import ThumbnailService
+
+    _ensure_app()
+    builtins = discover_builtin_wallpapers()
+    by_id = {w.id: w for w in builtins}
+    assert "builtin:mastery_hacker" in by_id
+    assert "builtin:phantom_breach" in by_id
+
+    # Verify v5 thumbnails render cleanly for reactor + both hacker themes
+    for wid in ("builtin:nova_3d_reactor", "builtin:mastery_hacker", "builtin:phantom_breach"):
+        img = render_qimage_sync(by_id[wid])
+        assert not img.isNull()
+        assert img.width() == THUMB_W and img.height() == THUMB_H
+
+    # Even with 4 older recent wallpapers in SQLite, HomeDashboardPage surfaces both hacker themes
+    db = LibraryDatabase(db_path=tmp_path / "lib.db")
+    db.sync_items(builtins)
+    for old_id in ("builtin:matrix_rain", "builtin:system_hud", "builtin:fluid_particles", "builtin:cyberpunk_rain"):
+        if old_id in by_id:
+            db.mark_used(old_id)
+    thumbs = ThumbnailService()
+    home = HomeDashboardPage(db, thumbs)
+    home.refresh(builtins)
+
+    strip_titles: list[str] = []
+    for i in range(home._recent_row.count()):
+        w = home._recent_row.itemAt(i).widget()
+        if w is not None and hasattr(w, "item"):
+            strip_titles.append(w.item.id)
+    assert "builtin:mastery_hacker" in strip_titles
+    assert "builtin:phantom_breach" in strip_titles
+    home.close()
+
+    # --restart flag parses cleanly and proceeds to fresh startup when no instance is listening
+    args = parse_cli_args(["--restart"])
+    assert args.restart is True
+    assert _forward_to_running_instance(args) is False
