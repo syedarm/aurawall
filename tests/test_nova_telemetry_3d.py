@@ -291,3 +291,43 @@ def test_nova_3d_reactor_discovery_thumbnail_and_live_scene() -> None:
     QTimer.singleShot(800, app.quit)
     app.exec()
     win.close()
+
+
+def test_per_monitor_screen_occupied_pause_and_screen_picker(tmp_path: Path, monkeypatch) -> None:
+    from types import SimpleNamespace
+    from aurawall.models import MonitorLayout
+    from aurawall.ui.main_window import ScreenPickerDialog
+
+    _ensure_app()
+    monkeypatch.setattr("aurawall.renderer.manager.save_config", lambda cfg: tmp_path / "cfg.json")
+
+    s1 = SimpleNamespace(name=lambda: "Display1", geometry=lambda: QRect(0, 0, 1920, 1080))
+    s2 = SimpleNamespace(name=lambda: "Display2", geometry=lambda: QRect(1920, 0, 1920, 1080))
+
+    mock_embedder = MagicMock()
+    mock_embedder.is_remote_session.return_value = False
+    occluded_set: set[str] = {"Display1"}
+    mock_embedder.occluded_monitors.side_effect = lambda **_kw: set(occluded_set)
+
+    cfg = AppConfig(pause_on_fullscreen=True, pause_on_maximized=True, pause_on_battery=False)
+    mgr = WallpaperManager(mock_embedder, cfg)
+    monkeypatch.setattr(mgr, "list_screens", lambda: [s1, s2])
+
+    item = discover_builtin_wallpapers()[0]
+    mgr.apply_wallpaper(item, monitor_name="ALL")
+    mgr._evaluate_rules_and_stats()
+    assert mgr._windows["Display1"]._paused is True
+    assert mgr._windows["Display2"]._paused is False
+
+    # Floating / non-maximized window leaves both playing
+    occluded_set.clear()
+    mgr._evaluate_rules_and_stats()
+    assert mgr._windows["Display1"]._paused is False
+    assert mgr._windows["Display2"]._paused is False
+    mgr.shutdown()
+
+    # ScreenPickerDialog populates options for multi-monitor choice
+    dlg = ScreenPickerDialog(item, [s1, s2])
+    dlg._pick(MonitorLayout.PER_DISPLAY, "Display2", "Screen 2 (Display2)")
+    assert dlg.chosen_layout == MonitorLayout.PER_DISPLAY
+    assert dlg.chosen_target == "Display2"

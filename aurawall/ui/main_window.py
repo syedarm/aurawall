@@ -6,18 +6,22 @@ from pathlib import Path
 import uuid
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QDragEnterEvent, QDropEvent, QKeySequence, QShortcut
+from PySide6.QtGui import QDragEnterEvent, QDropEvent, QFont, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractButton,
     QAbstractSpinBox,
     QApplication,
     QComboBox,
+    QDialog,
     QFileDialog,
+    QFrame,
     QHBoxLayout,
+    QLabel,
     QLineEdit,
     QMainWindow,
     QMessageBox,
     QPlainTextEdit,
+    QPushButton,
     QStackedWidget,
     QTextEdit,
     QVBoxLayout,
@@ -35,12 +39,13 @@ from aurawall.config import (
 from aurawall.database import LibraryDatabase, extract_media_metadata
 from aurawall.models import (
     AppConfig,
+    MonitorLayout,
     WallpaperItem,
     WallpaperType,
     normalize_wallpaper_url,
 )
 from aurawall.platform_utils import PlatformInfo
-from aurawall.renderer.manager import WallpaperManager
+from aurawall.renderer.manager import SPAN_KEY, WallpaperManager
 from aurawall.scheduler import WallpaperScheduler
 from aurawall.ui.customize_drawer import CustomizeDrawer
 from aurawall.ui.nova_pages import (
@@ -56,10 +61,91 @@ from aurawall.ui.pages import (
     MonitorTopologyPage,
     SettingsPage,
 )
-from aurawall.ui.theme import GLOBAL_QSS
+from aurawall.ui.theme import GLOBAL_QSS, TOKENS, make_font
 from aurawall.ui.thumbnails import ThumbnailService
 from aurawall.ui.tray import create_app_icon
 from aurawall.ui.widgets import NavigationRail, NowPlayingBar, ToastBanner
+
+
+class ScreenPickerDialog(QDialog):
+    """Multi-monitor chooser shown when applying a wallpaper with 2+ connected screens."""
+
+    def __init__(self, item: WallpaperItem, screens: list, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Select Target Screen")
+        self.setMinimumWidth(420)
+        self.setModal(True)
+        self.chosen_layout: MonitorLayout = MonitorLayout.PER_DISPLAY
+        self.chosen_target: str = "ALL"
+        self.chosen_label: str = "All Monitors"
+
+        self.setStyleSheet(
+            f"QDialog {{ background: {TOKENS['bg_surface']}; color: {TOKENS['text_primary']}; border: 1px solid {TOKENS['border_subtle']}; }}"
+        )
+        root = QVBoxLayout(self)
+        root.setContentsMargins(20, 18, 20, 18)
+        root.setSpacing(12)
+
+        hdr = QLabel("Choose Screen for Wallpaper")
+        hdr.setFont(make_font(12.5, QFont.Weight.Bold))
+        sub = QLabel(f"Select which monitor should display \"{item.title}\":")
+        sub.setFont(make_font(9.2))
+        sub.setWordWrap(True)
+        sub.setStyleSheet(f"color: {TOKENS['text_secondary']};")
+        root.addWidget(hdr)
+        root.addWidget(sub)
+
+        btn_qss = (
+            f"QPushButton {{ background: {TOKENS['bg_card']}; color: {TOKENS['text_primary']}; "
+            f"border: 1px solid {TOKENS['border_subtle']}; border-radius: 10px; padding: 10px 14px; text-align: left; }}"
+            f"QPushButton:hover {{ background: {TOKENS['bg_hover']}; border-color: {TOKENS['accent_primary']}; }}"
+        )
+
+        for idx, scr in enumerate(screens, start=1):
+            g = scr.geometry()
+            btn = QPushButton(f"Screen {idx}  •  {scr.name()}   ({g.width()}×{g.height()})")
+            btn.setFont(make_font(9.5, QFont.Weight.DemiBold))
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.setStyleSheet(btn_qss)
+            btn.clicked.connect(
+                lambda _=False, sname=scr.name(), num=idx: self._pick(
+                    MonitorLayout.PER_DISPLAY, sname, f"Screen {num} ({sname})"
+                )
+            )
+            root.addWidget(btn)
+
+        sep = QFrame()
+        sep.setFixedHeight(1)
+        sep.setStyleSheet(f"background: {TOKENS['border_subtle']};")
+        root.addWidget(sep)
+
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        btn_all = QPushButton("All Screens (Duplicate)")
+        btn_all.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_all.setStyleSheet(btn_qss)
+        btn_all.clicked.connect(
+            lambda: self._pick(MonitorLayout.DUPLICATE, "ALL", "All Screens")
+        )
+        btn_span = QPushButton("Span Across All")
+        btn_span.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_span.setStyleSheet(btn_qss)
+        btn_span.clicked.connect(
+            lambda: self._pick(MonitorLayout.SPAN, SPAN_KEY, "Span Across All")
+        )
+        btn_cancel = QPushButton("Cancel")
+        btn_cancel.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_cancel.clicked.connect(self.reject)
+        row.addWidget(btn_all, stretch=1)
+        row.addWidget(btn_span, stretch=1)
+        row.addWidget(btn_cancel)
+        root.addLayout(row)
+
+    def _pick(self, layout: MonitorLayout, target: str, label: str) -> None:
+        self.chosen_layout = layout
+        self.chosen_target = target
+        self.chosen_label = label
+        self.accept()
 
 
 class MainWindow(QMainWindow):
@@ -261,10 +347,10 @@ class MainWindow(QMainWindow):
     def _on_scheduled_wallpaper(self, wid: str, rule_name: str) -> None:
         match = next((w for w in self.library if w.id == wid), None)
         if match is not None:
-            self._apply_item_from_gallery(match)
+            self._apply_item_from_gallery(match, ask_screen=False)
             self.toast.show_message(f"Schedule '{rule_name}': {match.title}")
 
-    def _apply_item_from_gallery(self, item: WallpaperItem) -> None:
+    def _apply_item_from_gallery(self, item: WallpaperItem, ask_screen: bool = True) -> None:
         # On GNOME Wayland, static images must use native gsettings so they truly set desktop wallpaper
         if (
             item.wallpaper_type == WallpaperType.IMAGE
@@ -277,7 +363,17 @@ class MainWindow(QMainWindow):
             self.toast.show_message(msg if ok else f"Static wallpaper failed: {msg}")
             return
 
-        target, _label = self.monitors_page.current_target()
+        target, route_label = self.monitors_page.current_target()
+        screens = self.manager.list_screens()
+        if ask_screen and len(screens) > 1:
+            picker = ScreenPickerDialog(item, screens, parent=self)
+            if picker.exec() != QDialog.DialogCode.Accepted:
+                return
+            target = picker.chosen_target
+            route_label = picker.chosen_label
+            self.manager.config.monitor_layout = picker.chosen_layout.value
+            self.monitors_page.set_target_state(picker.chosen_layout.value, target)
+
         prev_items = self.manager.active_wallpaper_items()
         prev_item = prev_items[0] if prev_items and prev_items[0].id != item.id else None
 
@@ -292,9 +388,11 @@ class MainWindow(QMainWindow):
 
         if prev_item is not None:
             self._undo_state = (target, prev_item)
-            self.toast.show_message(f"Applied {item.title}", "Undo")
+            self.toast.show_message(f"Applied {item.title} ({route_label})", "Undo")
         else:
             self._undo_state = None
+            if len(screens) > 1:
+                self.toast.show_message(f"Applied {item.title} -> {route_label}")
 
     def _on_toast_undo(self) -> None:
         if self._undo_state is None:

@@ -35,6 +35,19 @@ class DesktopEmbedder(ABC):
         """Return True if a foreground app is maximized."""
         return False
 
+    def occluded_monitors(
+        self,
+        include_fullscreen: bool = True,
+        include_maximized: bool = True,
+    ) -> set[str]:
+        """Return names of monitors currently covered whole-screen by an app window."""
+        occluded: set[str] = set()
+        if (include_fullscreen and self.is_fullscreen_app_active()) or (
+            include_maximized and self.is_maximized_app_active()
+        ):
+            occluded.add("__ALL__")
+        return occluded
+
     def is_remote_session(self) -> bool:
         """Return True if running inside an active Remote Desktop session."""
         return False

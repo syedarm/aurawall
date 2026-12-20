@@ -43,6 +43,7 @@ class WallpaperManager(QObject):
         self._windows: dict[str, WallpaperWindow] = {}
         self._manual_pause = False
         self._auto_pause_reason = ""
+        self._occluded_monitors: set[str] = set()
 
         self._telemetry = TelemetryEngine(parent=self)
         self._telemetry.snapshot_ready.connect(self._on_telemetry_snapshot)
@@ -103,7 +104,7 @@ class WallpaperManager(QObject):
                 screen_name=SPAN_KEY,
                 mouse_interaction=self.config.mouse_interaction,
             )
-            win.set_paused(self._is_effectively_paused())
+            win.set_paused(self._is_window_paused(SPAN_KEY))
             self._windows[SPAN_KEY] = win
             self.config.active_wallpapers[SPAN_KEY] = item.id
             save_config(self.config)
@@ -144,7 +145,7 @@ class WallpaperManager(QObject):
                 screen_name=sname,
                 mouse_interaction=self.config.mouse_interaction,
             )
-            win.set_paused(self._is_effectively_paused())
+            win.set_paused(self._is_window_paused(sname))
             self._windows[sname] = win
             self.config.active_wallpapers[sname] = item.id
 
@@ -198,8 +199,24 @@ class WallpaperManager(QObject):
     def is_paused(self) -> bool:
         return self._manual_pause
 
+    def _is_window_paused(self, monitor_name: str) -> bool:
+        if self._manual_pause or bool(self._auto_pause_reason):
+            return True
+        if not self._occluded_monitors:
+            return False
+        if "__ALL__" in self._occluded_monitors:
+            return True
+        if monitor_name == SPAN_KEY:
+            screens = self.list_screens()
+            return len(self._occluded_monitors) >= max(1, len(screens))
+        return monitor_name in self._occluded_monitors
+
     def _is_effectively_paused(self) -> bool:
-        return self._manual_pause or bool(self._auto_pause_reason)
+        if self._manual_pause or bool(self._auto_pause_reason):
+            return True
+        if not self._windows:
+            return False
+        return all(self._is_window_paused(sname) for sname in self._windows)
 
     def set_volume(self, volume: int) -> None:
         self.config.volume = max(0, min(100, volume))
@@ -283,29 +300,37 @@ class WallpaperManager(QObject):
         self.stop_all(save=True)
 
     def _sync_pause_state(self) -> None:
-        effective = self._is_effectively_paused()
-        for win in self._windows.values():
-            win.set_paused(effective)
+        for sname, win in self._windows.items():
+            win.set_paused(self._is_window_paused(sname))
 
     def _evaluate_rules_and_stats(self) -> None:
         if not self._windows:
             return
 
-        reason = ""
+        global_reason = ""
         if self.config.pause_on_remote and self.embedder.is_remote_session():
-            reason = "Remote Desktop"
+            global_reason = "Remote Desktop"
         elif self.config.pause_on_battery and is_on_battery():
-            reason = "Battery Power"
-        elif self.config.pause_on_fullscreen and self.embedder.is_fullscreen_app_active():
-            reason = "Fullscreen App"
-        elif self.config.pause_on_maximized and self.embedder.is_maximized_app_active():
-            reason = "Maximized Window"
+            global_reason = "Battery Power"
 
-        if reason != self._auto_pause_reason:
-            self._auto_pause_reason = reason
+        new_occluded: set[str] = set()
+        if not global_reason and (self.config.pause_on_fullscreen or self.config.pause_on_maximized):
+            new_occluded = self.embedder.occluded_monitors(
+                include_fullscreen=self.config.pause_on_fullscreen,
+                include_maximized=self.config.pause_on_maximized,
+            )
+
+        changed = (global_reason != self._auto_pause_reason) or (new_occluded != self._occluded_monitors)
+        if changed:
+            self._auto_pause_reason = global_reason
+            self._occluded_monitors = set(new_occluded)
             self._sync_pause_state()
-            if reason:
-                self.status_changed.emit(f"Auto-paused ({reason})")
+            if global_reason:
+                self.status_changed.emit(f"Auto-paused ({global_reason})")
+            elif self._is_effectively_paused() and not self._manual_pause:
+                self.status_changed.emit("Auto-paused (Screen Occupied)")
+            elif self._occluded_monitors:
+                self.status_changed.emit(f"Paused on occupied screen ({len(self._occluded_monitors)})")
             elif not self._manual_pause:
                 self.status_changed.emit("Resumed")
 
@@ -313,8 +338,11 @@ class WallpaperManager(QObject):
             self.embedder.maintain_desktop_layer()
 
         if self.config.enable_system_stats and not self._is_effectively_paused():
-            has_web = any(win.is_web_wallpaper() for win in self._windows.values())
-            if has_web:
+            has_active_web = any(
+                win.is_web_wallpaper() and not self._is_window_paused(sname)
+                for sname, win in self._windows.items()
+            )
+            if has_active_web:
                 self._telemetry.request_async()
 
     def _on_telemetry_snapshot(self, snap: dict[str, Any]) -> None:
@@ -328,15 +356,19 @@ class WallpaperManager(QObject):
         if not self.config.enable_system_stats or self._is_effectively_paused():
             return
         lively_payload = TelemetryEngine.to_lively_snapshot(enriched)
-        for win in self._windows.values():
-            if win.is_web_wallpaper():
+        for sname, win in self._windows.items():
+            if win.is_web_wallpaper() and not self._is_window_paused(sname):
                 win.send_nova_telemetry(enriched)
                 win.send_system_info(lively_payload)
 
     def _push_audio_spectrum(self) -> None:
         if not self.config.enable_audio_reactive or self._is_effectively_paused():
             return
-        web_wins = [win for win in self._windows.values() if win.is_web_wallpaper()]
+        web_wins = [
+            win
+            for sname, win in self._windows.items()
+            if win.is_web_wallpaper() and not self._is_window_paused(sname)
+        ]
         if not web_wins:
             return
         bins = self._audio.read_spectrum()

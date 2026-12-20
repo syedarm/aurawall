@@ -323,6 +323,68 @@ class LinuxDesktopEmbedder(DesktopEmbedder):
             and "_NET_WM_STATE_MAXIMIZED_VERT" in state
         )
 
+    def occluded_monitors(
+        self,
+        include_fullscreen: bool = True,
+        include_maximized: bool = True,
+    ) -> set[str]:
+        """Return screen names whose active X11 window is fullscreen or maximized."""
+        if (not include_fullscreen and not include_maximized) or self.platform_info.session_type != "x11" or not self._has_xprop:
+            return set()
+        try:
+            root_out = subprocess.check_output(
+                ["xprop", "-root", "_NET_ACTIVE_WINDOW"],
+                text=True,
+                stderr=subprocess.DEVNULL,
+                timeout=1.0,
+            )
+            match = re.search(r"0x[0-9a-fA-F]+", root_out)
+            if not match or match.group(0) == "0x0":
+                return set()
+            wid = match.group(0)
+            state = subprocess.check_output(
+                ["xprop", "-id", wid, "_NET_WM_STATE"],
+                text=True,
+                stderr=subprocess.DEVNULL,
+                timeout=1.0,
+            )
+            if "_NET_WM_STATE_HIDDEN" in state:
+                return set()
+            is_fs = "_NET_WM_STATE_FULLSCREEN" in state
+            is_max = "_NET_WM_STATE_MAXIMIZED_HORZ" in state and "_NET_WM_STATE_MAXIMIZED_VERT" in state
+            if not ((include_fullscreen and is_fs) or (include_maximized and is_max)):
+                return set()
+
+            from PySide6.QtCore import QPoint
+            from PySide6.QtGui import QGuiApplication
+
+            screens = QGuiApplication.screens()
+            if not screens:
+                return {"__ALL__"}
+            if shutil.which("xwininfo"):
+                try:
+                    info = subprocess.check_output(
+                        ["xwininfo", "-id", wid],
+                        text=True,
+                        stderr=subprocess.DEVNULL,
+                        timeout=1.0,
+                    )
+                    mx = re.search(r"Absolute upper-left X:\s*(-?\d+)", info)
+                    my = re.search(r"Absolute upper-left Y:\s*(-?\d+)", info)
+                    mw = re.search(r"Width:\s*(\d+)", info)
+                    mh = re.search(r"Height:\s*(\d+)", info)
+                    if mx and my and mw and mh:
+                        cx = int(mx.group(1)) + int(mw.group(1)) // 2
+                        cy = int(my.group(1)) + int(mh.group(1)) // 2
+                        scr = QGuiApplication.screenAt(QPoint(cx, cy))
+                        if scr is not None:
+                            return {scr.name()}
+                except (OSError, subprocess.SubprocessError):
+                    pass
+            return {screens[0].name()}
+        except (OSError, subprocess.SubprocessError):
+            return set()
+
     def is_remote_session(self) -> bool:
         return bool(os.environ.get("XRDP_SESSION") or os.environ.get("SSH_CONNECTION"))
 

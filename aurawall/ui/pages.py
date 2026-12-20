@@ -1120,6 +1120,19 @@ class MonitorTopologyPage(QWidget):
         self.manager.set_monitor_layout(mode)
         self._emit_target()
 
+    def set_target_state(self, layout_mode: str, target_name: str) -> None:
+        if layout_mode in self._layout_btns:
+            self._layout_btns[layout_mode].blockSignals(True)
+            self._layout_btns[layout_mode].setChecked(True)
+            self._layout_btns[layout_mode].blockSignals(False)
+        screens = self.manager.list_screens()
+        for idx, s in enumerate(screens):
+            if s.name() == target_name:
+                self.topology.set_selected_index(idx)
+                break
+        self.config.monitor_layout = layout_mode
+        self._emit_target()
+
     def current_target(self) -> tuple[str, str]:
         mode = MonitorLayout(self.config.monitor_layout)
         if mode == MonitorLayout.SPAN:

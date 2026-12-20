@@ -195,7 +195,7 @@ class AppConfig:
     volume: int = 40  # 0..100
     playback_speed: float = 1.0
     pause_on_fullscreen: bool = True
-    pause_on_maximized: bool = False
+    pause_on_maximized: bool = True
     pause_on_battery: bool = True
     pause_on_remote: bool = True
     mouse_interaction: bool = False
@@ -234,7 +234,7 @@ class AppConfig:
             volume=int(data.get("volume", 40)),
             playback_speed=float(data.get("playback_speed", 1.0)),
             pause_on_fullscreen=bool(data.get("pause_on_fullscreen", True)),
-            pause_on_maximized=bool(data.get("pause_on_maximized", False)),
+            pause_on_maximized=bool(data.get("pause_on_maximized", True)),
             pause_on_battery=bool(data.get("pause_on_battery", True)),
             pause_on_remote=bool(data.get("pause_on_remote", True)),
             mouse_interaction=bool(data.get("mouse_interaction", False)),

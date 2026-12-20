@@ -79,6 +79,7 @@ class WindowsWorkerWEmbedder(DesktopEmbedder):
         self._shell_hwnd: int | None = None
         self._attached_children: list[int] = []
         self._child_phys_rects: dict[int, tuple[int, int, int, int]] = {}
+        self._screen_name_by_hmon: dict[int, str] = {}
         self._last_mode: str = "Fallback"
 
     def _configure_user32_signatures(self) -> None:
@@ -285,10 +286,12 @@ class WindowsWorkerWEmbedder(DesktopEmbedder):
                 return (vx, vy, vw, vh)
 
         hmon = self._user32.MonitorFromPoint(
-            wintypes.POINT(screen_geometry.x(), screen_geometry.y()),
+            wintypes.POINT(screen_geometry.x() + 10, screen_geometry.y() + 10),
             MONITOR_DEFAULTTONEAREST,
         )
         if hmon:
+            if screen_name and screen_name != "__SPAN__":
+                self._screen_name_by_hmon[int(hmon)] = screen_name
             info = MONITORINFOEXW()
             info.cbSize = ctypes.sizeof(MONITORINFOEXW)
             if self._user32.GetMonitorInfoW(hmon, ctypes.byref(info)):
@@ -460,6 +463,86 @@ class WindowsWorkerWEmbedder(DesktopEmbedder):
             return bool(self._user32.IsZoomed(fg))
         except Exception:
             return False
+
+    def occluded_monitors(
+        self,
+        include_fullscreen: bool = True,
+        include_maximized: bool = True,
+    ) -> set[str]:
+        """Return Qt screen names covered whole-screen by any visible fullscreen/maximized window."""
+        if not include_fullscreen and not include_maximized:
+            return set()
+        occluded: set[str] = set()
+        try:
+            from PySide6.QtGui import QGuiApplication
+
+            hmon_to_name = dict(self._screen_name_by_hmon)
+            for s in QGuiApplication.screens():
+                g = s.geometry()
+                hm = self._user32.MonitorFromPoint(
+                    wintypes.POINT(g.x() + 10, g.y() + 10),
+                    MONITOR_DEFAULTTONEAREST,
+                )
+                if hm:
+                    hmon_to_name[int(hm)] = s.name()
+
+            enum_proc_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+            def on_window(hwnd: int, _lparam: int) -> bool:
+                if not self._user32.IsWindowVisible(hwnd) or self._user32.IsIconic(hwnd):
+                    return True
+                ex = int(self._user32.GetWindowLongW(hwnd, GWL_EXSTYLE) or 0)
+                if ex & WS_EX_TOOLWINDOW:
+                    return True
+                if self._dwmapi is not None:
+                    cloaked = ctypes.c_int(0)
+                    if (
+                        self._dwmapi.DwmGetWindowAttribute(
+                            hwnd, DWMWA_CLOAKED, ctypes.byref(cloaked), ctypes.sizeof(cloaked)
+                        )
+                        == 0
+                        and cloaked.value != 0
+                    ):
+                        return True
+                cbuf = ctypes.create_unicode_buffer(256)
+                self._user32.GetClassNameW(hwnd, cbuf, 256)
+                if cbuf.value in _SHELL_CLASSES:
+                    return True
+
+                rect = wintypes.RECT()
+                if not self._user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+                    return True
+                if (rect.right - rect.left) < 200 or (rect.bottom - rect.top) < 200:
+                    return True
+
+                hmon = self._user32.MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST)
+                if not hmon:
+                    return True
+                mon_info = MONITORINFOEXW()
+                mon_info.cbSize = ctypes.sizeof(MONITORINFOEXW)
+                if not self._user32.GetMonitorInfoW(hmon, ctypes.byref(mon_info)):
+                    return True
+
+                mr = mon_info.rcMonitor
+                wr = mon_info.rcWork
+                is_fs = (
+                    rect.left <= mr.left
+                    and rect.top <= mr.top
+                    and rect.right >= mr.right
+                    and rect.bottom >= mr.bottom
+                )
+                is_max = bool(self._user32.IsZoomed(hwnd)) or (
+                    (rect.right - rect.left) >= (wr.right - wr.left - 8)
+                    and (rect.bottom - rect.top) >= (wr.bottom - wr.top - 8)
+                )
+                if (include_fullscreen and is_fs) or (include_maximized and is_max):
+                    occluded.add(hmon_to_name.get(int(hmon), mon_info.szDevice))
+                return True
+
+            self._user32.EnumWindows(enum_proc_type(on_window), 0)
+        except Exception:
+            pass
+        return occluded
 
     def is_remote_session(self) -> bool:
         try:
