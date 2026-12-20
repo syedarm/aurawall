@@ -80,7 +80,7 @@ class ScreenPickerDialog(QDialog):
         self.chosen_label: str = "All Monitors"
 
         self.setStyleSheet(
-            f"QDialog {{ background: {TOKENS['bg_surface']}; color: {TOKENS['text_primary']}; border: 1px solid {TOKENS['border_subtle']}; }}"
+            f"QDialog {{ background: {TOKENS['bg_chrome']}; color: {TOKENS['text_primary']}; border: 1px solid {TOKENS['border_subtle']}; }}"
         )
         root = QVBoxLayout(self)
         root.setContentsMargins(20, 18, 20, 18)
