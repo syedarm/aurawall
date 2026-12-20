@@ -27,6 +27,20 @@ def get_config_path() -> Path:
     return get_config_dir() / "config.json"
 
 
+def get_media_cache_dir(sub: str = "") -> Path:
+    """Return an unvirtualized media/thumbnail cache dir accessible to subprocesses (e.g. ffmpeg)."""
+    if sys.platform == "win32":
+        import tempfile
+
+        base = Path(tempfile.gettempdir()) / "aurawall_cache"
+    else:
+        xdg_cache = os.environ.get("XDG_CACHE_HOME")
+        base = (Path(xdg_cache) if xdg_cache else (Path.home() / ".cache")) / "aurawall"
+    target = base / sub if sub else base
+    target.mkdir(parents=True, exist_ok=True)
+    return target
+
+
 def resolve_ffmpeg_exe() -> str | None:
     """Return system ffmpeg or bundled imageio-ffmpeg static executable if installed."""
     found = shutil.which("ffmpeg")

@@ -49,26 +49,32 @@ chmod +x "$BIN_DIR/aurawall"
 
 cat > "$DESKTOP_DIR/aurawall.desktop" <<EOF
 [Desktop Entry]
-Name=AuraWall
-Comment=Lively-compatible live wallpaper engine for Linux
+Version=1.0
+Name=NOVA Wallpaper
+Comment=Lively-compatible 3D & live wallpaper engine for Linux
 Exec=$BIN_DIR/aurawall
-Icon=aurawall
+Icon=$ICON_DIR/aurawall.svg
 Terminal=false
 Type=Application
-Categories=Utility;DesktopSettings;
+Categories=Utility;DesktopSettings;Settings;
+Keywords=wallpaper;live;3d;background;nova;aurawall;
 StartupNotify=false
 EOF
+chmod 755 "$DESKTOP_DIR/aurawall.desktop"
 
-echo "[5/5] Enabling background startup on login..."
+echo "[5/5] Enabling background startup on login & refreshing desktop menu..."
 cat > "$AUTOSTART_DIR/aurawall.desktop" <<EOF
 [Desktop Entry]
 Type=Application
-Name=AuraWall
-Comment=AuraWall Background Wallpaper Engine
+Name=NOVA Wallpaper
+Comment=NOVA Wallpaper Background Wallpaper Engine
 Exec=$INSTALL_DIR/.venv/bin/python $INSTALL_DIR/main.py --minimized
-Icon=aurawall
+Icon=$ICON_DIR/aurawall.svg
 Terminal=false
 X-GNOME-Autostart-enabled=true
 EOF
+chmod 755 "$AUTOSTART_DIR/aurawall.desktop"
+update-desktop-database "$DESKTOP_DIR" 2>/dev/null || true
+gtk-update-icon-cache -f -t "$HOME/.local/share/icons/hicolor" 2>/dev/null || true
 
 echo "AuraWall installed! Run 'aurawall' (closing the window or terminal keeps your wallpaper running in background)."

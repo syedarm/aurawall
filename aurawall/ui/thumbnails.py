@@ -25,7 +25,7 @@ from PySide6.QtGui import (
     QRadialGradient,
 )
 
-from aurawall.config import get_config_dir, resolve_ffmpeg_exe
+from aurawall.config import get_media_cache_dir, resolve_ffmpeg_exe
 from aurawall.models import WallpaperItem, WallpaperType
 
 THUMB_W = 480
@@ -37,9 +37,7 @@ QPixmapCache.setCacheLimit(131072)
 
 
 def get_thumb_cache_dir() -> Path:
-    d = get_config_dir() / "cache" / "thumbs"
-    d.mkdir(parents=True, exist_ok=True)
-    return d
+    return get_media_cache_dir("thumbs")
 
 
 def _cache_key_for(item: WallpaperItem) -> str:
@@ -92,60 +90,6 @@ def _draw_matrix_thumb(p: QPainter) -> None:
                 col.setAlpha(alpha)
                 p.setPen(col)
                 p.drawText(x, y, rng.choice(glyphs))
-
-
-def _draw_aurora_thumb(p: QPainter) -> None:
-    bg = QLinearGradient(0, 0, 0, THUMB_H)
-    bg.setColorAt(0.0, QColor("#050914"))
-    bg.setColorAt(1.0, QColor("#101A36"))
-    p.fillRect(0, 0, THUMB_W, THUMB_H, bg)
-
-    rng = random.Random(7)
-    for _ in range(70):
-        p.setPen(QColor(255, 255, 255, rng.randint(80, 220)))
-        p.drawPoint(rng.randint(0, THUMB_W), rng.randint(0, int(THUMB_H * 0.65)))
-
-    bands = [
-        (QColor(0, 255, 198, 125), 0.48, 34),
-        (QColor(108, 92, 231, 140), 0.60, 42),
-        (QColor(0, 184, 255, 110), 0.72, 28),
-    ]
-    for col, y_ratio, amp in bands:
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(col)
-        path = QPainterPath()
-        path.moveTo(0, THUMB_H)
-        base_y = THUMB_H * y_ratio
-        for x in range(0, THUMB_W + 10, 10):
-            y = base_y + math.sin(x * 0.02 + y_ratio * 9) * amp
-            path.lineTo(x, y)
-        path.lineTo(THUMB_W, THUMB_H)
-        path.closeSubpath()
-        p.drawPath(path)
-
-
-def _draw_cyber_grid_thumb(p: QPainter) -> None:
-    horizon = int(THUMB_H * 0.54)
-    sky = QLinearGradient(0, 0, 0, horizon)
-    sky.setColorAt(0.0, QColor("#080314"))
-    sky.setColorAt(1.0, QColor("#2D0C57"))
-    p.fillRect(0, 0, THUMB_W, horizon, sky)
-
-    sun = QLinearGradient(0, horizon - 78, 0, horizon)
-    sun.setColorAt(0.0, QColor("#FFBE0B"))
-    sun.setColorAt(1.0, QColor("#FF006E"))
-    p.setBrush(sun)
-    p.setPen(Qt.PenStyle.NoPen)
-    p.drawPie(THUMB_W // 2 - 72, horizon - 72, 144, 144, 0, 180 * 16)
-
-    p.fillRect(0, horizon, THUMB_W, THUMB_H - horizon, QColor("#090315"))
-    p.setPen(QPen(QColor(0, 245, 212, 175), 1.4))
-    for i in range(-12, 13):
-        p.drawLine(THUMB_W // 2 + i * 14, horizon, THUMB_W // 2 + i * 82, THUMB_H)
-    for row in range(1, 9):
-        t = (row / 9.0) ** 1.9
-        y = int(horizon + t * (THUMB_H - horizon))
-        p.drawLine(0, y, THUMB_W, y)
 
 
 def _draw_system_hud_thumb(p: QPainter) -> None:
@@ -382,10 +326,6 @@ def render_qimage_sync(item: WallpaperItem) -> QImage:
 
     if item.id == "builtin:matrix_rain":
         _draw_matrix_thumb(painter)
-    elif item.id == "builtin:aurora_waves":
-        _draw_aurora_thumb(painter)
-    elif item.id == "builtin:cyber_grid":
-        _draw_cyber_grid_thumb(painter)
     elif item.id == "builtin:system_hud":
         _draw_system_hud_thumb(painter)
     elif item.id == "builtin:fluid_particles":

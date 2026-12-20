@@ -6,7 +6,7 @@ from pathlib import Path
 import uuid
 
 from PySide6.QtCore import Qt, QUrl, Signal
-from PySide6.QtGui import QColor, QFont, QPixmap
+from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPixmap
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -38,6 +38,7 @@ from aurawall.scheduler import WallpaperScheduler, current_day_phase
 from aurawall.studio import StudioProjectSpec, build_studio_wallpaper
 from aurawall.ui.theme import SvgIconCache, TOKENS, make_font
 from aurawall.ui.thumbnails import ThumbnailService
+from aurawall.ui.widgets import WallpaperCard
 
 
 class WallpaperDetailsDialog(QDialog):
@@ -184,50 +185,70 @@ class HomeDashboardPage(QWidget):
 
         # Hero Featured Card
         self._hero = QFrame()
-        self._hero.setMinimumHeight(196)
+        self._hero.setMinimumHeight(216)
         self._hero.setStyleSheet(
-            f"QFrame {{ background-color: {TOKENS['bg_card']}; border: 1px solid {TOKENS['border_subtle']}; border-radius: 12px; }}"
+            "QFrame { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #131C33, stop:0.55 #18172B, stop:1 #22132F); "
+            "border: 1px solid rgba(56, 189, 248, 0.35); border-radius: 14px; }"
         )
         hl = QHBoxLayout(self._hero)
-        hl.setContentsMargins(18, 18, 18, 18)
-        hl.setSpacing(18)
+        hl.setContentsMargins(20, 18, 20, 18)
+        hl.setSpacing(22)
 
         self._hero_thumb = QLabel()
-        self._hero_thumb.setFixedSize(288, 162)
-        self._hero_thumb.setStyleSheet(f"background: {TOKENS['bg_stage']}; border-radius: 8px; border: none;")
+        self._hero_thumb.setFixedSize(320, 180)
+        self._hero_thumb.setStyleSheet(
+            f"background: {TOKENS['bg_stage']}; border-radius: 10px; border: 1px solid rgba(56, 189, 248, 0.25);"
+        )
         hl.addWidget(self._hero_thumb)
 
         meta_col = QVBoxLayout()
-        meta_col.setSpacing(6)
-        tag = QLabel("FEATURED SPOTLIGHT • NOVA WALLPAPER")
+        meta_col.setSpacing(7)
+        tag = QLabel("  3D REAL-TIME TELEMETRY · FLAGSHIP SCENE  ")
         tag.setFont(make_font(8.0, QFont.Weight.Bold))
-        tag.setStyleSheet(f"color: {TOKENS['accent_primary']}; border: none;")
-        self._hero_title = QLabel("Neon Orbital 3D (GLSL)")
-        self._hero_title.setFont(make_font(15.0, QFont.Weight.Bold))
-        self._hero_title.setStyleSheet("border: none;")
-        self._hero_desc = QLabel("GPU-accelerated 3D shader, live interactive scenes, dynamic time-of-day skies, and online Wallhaven discovery.")
+        tag.setStyleSheet(
+            "color: #7DD3FC; background: rgba(56, 189, 248, 0.14); border: 1px solid rgba(56, 189, 248, 0.32); "
+            "border-radius: 10px; padding: 3px 8px;"
+        )
+        self._hero_title = QLabel("NOVA: Living Reactor 3D")
+        self._hero_title.setFont(make_font(16.5, QFont.Weight.Bold))
+        self._hero_title.setStyleSheet("border: none; background: transparent;")
+        self._hero_desc = QLabel("Real-time Three.js 3D reactor & shader worlds reactive to CPU, GPU, RAM, network streams, and storage.")
         self._hero_desc.setWordWrap(True)
         self._hero_desc.setFont(make_font(9.5))
-        self._hero_desc.setStyleSheet(f"color: {TOKENS['text_secondary']}; border: none;")
-        meta_col.addWidget(tag)
+        self._hero_desc.setStyleSheet(f"color: {TOKENS['text_secondary']}; border: none; background: transparent;")
+        meta_col.addWidget(tag, alignment=Qt.AlignmentFlag.AlignLeft)
         meta_col.addWidget(self._hero_title)
         meta_col.addWidget(self._hero_desc, stretch=1)
 
         cta_row = QHBoxLayout()
+        cta_row.setSpacing(8)
         btn_apply = QPushButton("Apply Featured")
         btn_apply.setObjectName("PrimaryCTA")
-        btn_apply.setFixedHeight(34)
+        btn_apply.setFixedHeight(36)
+        btn_apply.setIcon(SvgIconCache.icon("play", "#FFFFFF", 14))
+        btn_apply.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_apply.clicked.connect(lambda: self.apply_requested.emit(self._featured) if self._featured else None)
 
-        btn_studio = QPushButton("Open Studio")
-        btn_studio.setFixedHeight(34)
+        btn_cust = QPushButton("Customize 3D")
+        btn_cust.setFixedHeight(36)
+        btn_cust.setIcon(SvgIconCache.icon("sliders-h", TOKENS["accent_primary"], 14))
+        btn_cust.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_cust.clicked.connect(lambda: self.customize_requested.emit(self._featured) if self._featured else None)
+
+        btn_studio = QPushButton("Studio")
+        btn_studio.setFixedHeight(36)
+        btn_studio.setIcon(SvgIconCache.icon("sparkles", TOKENS["kpi_violet"], 14))
+        btn_studio.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_studio.clicked.connect(lambda: self.navigate_to.emit(3))
 
-        btn_discover = QPushButton("Discover Online")
-        btn_discover.setFixedHeight(34)
+        btn_discover = QPushButton("Discover")
+        btn_discover.setFixedHeight(36)
+        btn_discover.setIcon(SvgIconCache.icon("compass", TOKENS["text_secondary"], 14))
+        btn_discover.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_discover.clicked.connect(lambda: self.navigate_to.emit(1))
 
         cta_row.addWidget(btn_apply)
+        cta_row.addWidget(btn_cust)
         cta_row.addWidget(btn_studio)
         cta_row.addWidget(btn_discover)
         cta_row.addStretch(1)
@@ -252,16 +273,26 @@ class HomeDashboardPage(QWidget):
         self._compat_banner.hide()
         self._vbox.addWidget(self._compat_banner)
 
-        # Recently Used Strip
-        rec_hdr = QLabel("Recently Used")
+        # Quick Launch / Recently Used Visual Preview Strip
+        rec_hdr_row = QHBoxLayout()
+        rec_hdr = QLabel("Quick Launch & Recently Used")
         rec_hdr.setFont(make_font(12.0, QFont.Weight.DemiBold))
-        self._vbox.addWidget(rec_hdr)
+        btn_all_lib = QPushButton("Browse All  →")
+        btn_all_lib.setFlat(True)
+        btn_all_lib.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_all_lib.setStyleSheet(f"QPushButton {{ background: transparent; border: none; color: {TOKENS['accent_primary']}; font-weight: 600; }}")
+        btn_all_lib.clicked.connect(lambda: self.navigate_to.emit(2))
+        rec_hdr_row.addWidget(rec_hdr)
+        rec_hdr_row.addStretch(1)
+        rec_hdr_row.addWidget(btn_all_lib)
+        self._vbox.addLayout(rec_hdr_row)
+
         self._recent_row = QHBoxLayout()
-        self._recent_row.setSpacing(12)
+        self._recent_row.setSpacing(14)
         self._vbox.addLayout(self._recent_row)
 
-        # Collections Overview
-        col_hdr = QLabel("Collections & Shortcuts")
+        # Smart Workspaces & Collections
+        col_hdr = QLabel("Smart Collections & Tools")
         col_hdr.setFont(make_font(12.0, QFont.Weight.DemiBold))
         self._vbox.addWidget(col_hdr)
         self._cols_row = QHBoxLayout()
@@ -278,16 +309,33 @@ class HomeDashboardPage(QWidget):
         else:
             self._compat_banner.hide()
 
+    @staticmethod
+    def _rounded_thumb(pm: QPixmap, w: int, h: int, radius: int = 10) -> QPixmap:
+        scaled = pm.scaled(w, h, Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation)
+        sx = max(0, (scaled.width() - w) // 2)
+        sy = max(0, (scaled.height() - h) // 2)
+        cropped = scaled.copy(sx, sy, w, h)
+        out = QPixmap(w, h)
+        out.fill(Qt.GlobalColor.transparent)
+        p = QPainter(out)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        path = QPainterPath()
+        path.addRoundedRect(0, 0, w, h, radius, radius)
+        p.setClipPath(path)
+        p.drawPixmap(0, 0, cropped)
+        p.end()
+        return out
+
     def refresh(self, library: list[WallpaperItem]) -> None:
         self._library = library
         by_id = {w.id: w for w in library}
-        self._featured = by_id.get("builtin:neon_orbital_3d") or (library[0] if library else None)
+        self._featured = by_id.get("builtin:nova_3d_reactor") or by_id.get("builtin:neon_orbital_3d") or (library[0] if library else None)
         if self._featured:
             self._hero_title.setText(self._featured.title)
             self._hero_desc.setText(self._featured.description or self._featured.path)
             pm = self.thumbs.get_or_request(self._featured)
-            if pm is not None:
-                self._hero_thumb.setPixmap(pm.scaled(288, 162, Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation))
+            if pm is not None and not pm.isNull():
+                self._hero_thumb.setPixmap(self._rounded_thumb(pm, 320, 180, 10))
 
         while self._recent_row.count():
             ch = self._recent_row.takeAt(0)
@@ -297,51 +345,60 @@ class HomeDashboardPage(QWidget):
         recent_ids = self.db.recent_ids(4)
         rec_items = [by_id[rid] for rid in recent_ids if rid in by_id] or library[:4]
         for it in rec_items[:4]:
-            btn = QPushButton()
-            btn.setFixedHeight(108)
-            btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn.setStyleSheet(
-                f"QPushButton {{ background: {TOKENS['bg_card']}; border: 1px solid {TOKENS['border_subtle']}; border-radius: 10px; }}"
-                f"QPushButton:hover {{ background: {TOKENS['bg_hover']}; border-color: {TOKENS['accent_primary']}; }}"
-            )
-            bl = QVBoxLayout(btn)
-            bl.setContentsMargins(12, 10, 12, 10)
-            t = QLabel(it.title)
-            t.setFont(make_font(10.0, QFont.Weight.DemiBold))
-            t.setStyleSheet("border: none;")
-            sub = QLabel(f"{it.wallpaper_type.value.upper()} • Click to Apply")
-            sub.setFont(make_font(8.5))
-            sub.setStyleSheet(f"color: {TOKENS['text_secondary']}; border: none;")
-            bl.addWidget(t)
-            bl.addWidget(sub)
-            bl.addStretch(1)
-            btn.clicked.connect(lambda _=False, item=it: self.apply_requested.emit(item))
-            self._recent_row.addWidget(btn, stretch=1)
+            card = WallpaperCard(it, has_properties=bool(it.properties_path), parent=self)
+            card.setFixedHeight(152)
+            pm = self.thumbs.get_or_request(it)
+            if pm is not None and not pm.isNull():
+                card.set_thumbnail(pm)
+            card.clicked.connect(self.apply_requested.emit)
+            card.customize_requested.connect(self.customize_requested.emit)
+            self._recent_row.addWidget(card, stretch=1)
 
         while self._cols_row.count():
             ch = self._cols_row.takeAt(0)
             if ch.widget():
                 ch.widget().deleteLater()
 
-        for c in self.db.list_collections()[:4]:
+        built_cnt = sum(1 for w in library if w.builtin)
+        custom_cnt = sum(1 for w in library if not w.builtin)
+        fav_cnt = sum(1 for w in library if self.db.is_favorite(w.id))
+        smart_cards = [
+            ("library", TOKENS["accent_primary"], "Gallery Scenes", f"{built_cnt} built-in 3D & live", 2),
+            ("film", TOKENS["kpi_violet"], "My Media", f"{custom_cnt} imported wallpapers", 2),
+            ("heart", TOKENS["kpi_emerald"], "Favorites", f"{fav_cnt} starred items", 2),
+            ("sparkles", TOKENS["kpi_amber"], "Wallpaper Studio", "Create custom 3D/shaders", 3),
+        ]
+        for icon_name, accent, title_txt, sub_txt, nav_idx in smart_cards:
             card = QPushButton()
             card.setFixedHeight(78)
             card.setCursor(Qt.CursorShape.PointingHandCursor)
             card.setStyleSheet(
-                f"QPushButton {{ background: {TOKENS['bg_card']}; border: 1px solid {TOKENS['border_subtle']}; border-radius: 10px; }}"
-                f"QPushButton:hover {{ background: {TOKENS['bg_hover']}; border-color: {TOKENS['border_hover']}; }}"
+                f"QPushButton {{ background: {TOKENS['bg_card']}; border: 1px solid {TOKENS['border_subtle']}; "
+                f"border-left: 3px solid {accent}; border-radius: 10px; text-align: left; }}"
+                f"QPushButton:hover {{ background: {TOKENS['bg_hover']}; border-color: {accent}; }}"
             )
-            cl = QVBoxLayout(card)
-            cl.setContentsMargins(14, 10, 14, 10)
-            ct = QLabel(c["name"])
+            hl_card = QHBoxLayout(card)
+            hl_card.setContentsMargins(14, 10, 14, 10)
+            hl_card.setSpacing(12)
+            ic_lbl = QLabel()
+            ic_lbl.setFixedSize(34, 34)
+            ic_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            ic_lbl.setPixmap(SvgIconCache.pixmap(icon_name, accent, 18, self.devicePixelRatioF() or 1.0))
+            ic_lbl.setStyleSheet(f"background: {TOKENS['bg_stage']}; border-radius: 8px; border: none;")
+            hl_card.addWidget(ic_lbl)
+
+            cl = QVBoxLayout()
+            cl.setSpacing(2)
+            ct = QLabel(title_txt)
             ct.setFont(make_font(10.0, QFont.Weight.DemiBold))
-            ct.setStyleSheet("border: none;")
-            cc = QLabel(f"{c['count']} wallpaper(s)")
+            ct.setStyleSheet("border: none; background: transparent;")
+            cc = QLabel(sub_txt)
             cc.setFont(make_font(8.5))
-            cc.setStyleSheet(f"color: {TOKENS['text_secondary']}; border: none;")
+            cc.setStyleSheet(f"color: {TOKENS['text_secondary']}; border: none; background: transparent;")
             cl.addWidget(ct)
             cl.addWidget(cc)
-            card.clicked.connect(lambda: self.navigate_to.emit(2))
+            hl_card.addLayout(cl, stretch=1)
+            card.clicked.connect(lambda _=False, idx=nav_idx: self.navigate_to.emit(idx))
             self._cols_row.addWidget(card, stretch=1)
 
 

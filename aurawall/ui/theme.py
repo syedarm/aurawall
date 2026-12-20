@@ -128,17 +128,17 @@ QPushButton:pressed {
     background-color: #2A2A32;
 }
 QPushButton#PrimaryCTA {
-    background-color: #0078D4;
-    border: 1px solid #0078D4;
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #0284C7, stop:1 #2563EB);
+    border: 1px solid #38BDF8;
     color: #FFFFFF;
     font-weight: 600;
 }
 QPushButton#PrimaryCTA:hover {
-    background-color: #1084E0;
-    border-color: #1084E0;
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #0EA5E9, stop:1 #3B82F6);
+    border-color: #7DD3FC;
 }
 QPushButton#PrimaryCTA:pressed {
-    background-color: #006CBD;
+    background: #0369A1;
 }
 QPushButton#DangerBtn {
     background-color: #2A191D;

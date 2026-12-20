@@ -990,7 +990,7 @@ class MonitorTopologyPage(QWidget):
         ]:
             btn = QPushButton()
             btn.setCheckable(True)
-            btn.setFixedHeight(84)
+            btn.setMinimumHeight(96)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.setProperty("layout_mode", mode)
             btn.setStyleSheet(
@@ -1005,10 +1005,12 @@ class MonitorTopologyPage(QWidget):
             t.setFont(make_font(10.0, QFont.Weight.DemiBold))
             t.setStyleSheet("background: transparent; border: none;")
             d = QLabel(mdesc)
+            d.setWordWrap(True)
             d.setFont(make_font(8.5))
             d.setStyleSheet(f"color: {TOKENS['text_secondary']}; background: transparent; border: none;")
             bl.addWidget(t)
             bl.addWidget(d)
+            bl.addStretch(1)
             self._layout_group.addButton(btn)
             self._layout_btns[mode] = btn
             cards_row.addWidget(btn)

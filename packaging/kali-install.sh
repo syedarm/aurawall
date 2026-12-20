@@ -41,29 +41,34 @@ mkdir -p "$INSTALL_DIR" "$BIN_DIR" "$DESKTOP_DIR" "$AUTOSTART_DIR" "$ICON_DIR"
 cp -r "$REPO_ROOT/aurawall" "$INSTALL_DIR/"
 cp "$REPO_ROOT/main.py" "$REPO_ROOT/requirements.txt" "$INSTALL_DIR/"
 cp "$SCRIPT_DIR/aurawall.svg" "$ICON_DIR/aurawall.svg"
+cp "$SCRIPT_DIR/aurawall.svg" "$ICON_DIR/nova-wallpaper.svg"
 
 echo "[3/4] Setting up isolated Python virtualenv..."
 python3 -m venv "$INSTALL_DIR/.venv"
 "$INSTALL_DIR/.venv/bin/pip" install --upgrade pip
 "$INSTALL_DIR/.venv/bin/pip" install -r "$INSTALL_DIR/requirements.txt"
 
-echo "[4/4] Installing detached launchers ('aurawall' & 'nova-wallpaper')..."
+echo "[4/4] Installing detached launchers & Applications Menu entry ('NOVA Wallpaper')..."
 cp "$SCRIPT_DIR/kali-launch.sh" "$BIN_DIR/aurawall"
 chmod +x "$BIN_DIR/aurawall"
 ln -sf "$BIN_DIR/aurawall" "$BIN_DIR/nova-wallpaper"
 
 cat > "$DESKTOP_DIR/aurawall.desktop" <<EOF
 [Desktop Entry]
+Version=1.0
 Name=NOVA Wallpaper
 GenericName=Live Wallpaper Engine
-Comment=Next-generation live wallpaper engine for Linux
+Comment=Next-generation 3D & live wallpaper engine for Linux
 Exec=$BIN_DIR/aurawall
-Icon=aurawall
+Icon=$ICON_DIR/aurawall.svg
 Terminal=false
 Type=Application
-Categories=Utility;DesktopSettings;
+Categories=Utility;DesktopSettings;Settings;
+Keywords=wallpaper;live;3d;background;nova;aurawall;lively;
 StartupNotify=false
+StartupWMClass=main.py
 EOF
+chmod 755 "$DESKTOP_DIR/aurawall.desktop"
 
 cat > "$AUTOSTART_DIR/aurawall.desktop" <<EOF
 [Desktop Entry]
@@ -71,12 +76,17 @@ Type=Application
 Name=NOVA Wallpaper
 Comment=NOVA Wallpaper Background Engine
 Exec=$INSTALL_DIR/.venv/bin/python $INSTALL_DIR/main.py --minimized
-Icon=aurawall
+Icon=$ICON_DIR/aurawall.svg
 Terminal=false
 X-GNOME-Autostart-enabled=true
 EOF
+chmod 755 "$AUTOSTART_DIR/aurawall.desktop"
+
+update-desktop-database "$DESKTOP_DIR" 2>/dev/null || true
+gtk-update-icon-cache -f -t "$HOME/.local/share/icons/hicolor" 2>/dev/null || true
 
 echo ""
 echo "Installation complete!"
+echo "  - App Menu Entry installed: Search 'NOVA Wallpaper' in your Applications Menu!"
 echo "Make sure ~/.local/bin is on your PATH, then run:  nova-wallpaper   (or: aurawall)"
 echo "To run system audit:  $SCRIPT_DIR/kali-system-diagnostic.sh"

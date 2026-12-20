@@ -410,14 +410,14 @@ class WallpaperCard(QWidget):
         # Placeholder background
         p.fillRect(mr, QColor(TOKENS["bg_card"]))
 
-        # Thumbnail or active GIF frame with smooth 1.0 -> 1.03 zoom
+        # Thumbnail or active GIF frame with smooth 1.0 -> 1.04 zoom
         pm = (
             self._movie.currentPixmap()
             if (self._movie is not None and self._movie.state() == QMovie.MovieState.Running)
             else self._pixmap
         )
         if pm is not None and not pm.isNull():
-            zoom = 1.0 + 0.03 * self._hover_t
+            zoom = 1.0 + 0.04 * self._hover_t
             zw = mr.width() * zoom
             zh = mr.height() * zoom
             zx = mr.x() - (zw - mr.width()) / 2.0
@@ -425,19 +425,30 @@ class WallpaperCard(QWidget):
             p.drawPixmap(QRect(int(zx), int(zy), int(zw), int(zh)), pm)
 
         # Top 1px specular edge
-        p.setPen(QPen(QColor(255, 255, 255, 16), 1))
+        p.setPen(QPen(QColor(255, 255, 255, 22), 1))
         p.drawLine(mr.left() + 8, mr.top() + 1, mr.right() - 8, mr.top() + 1)
+
+        # Quick-Apply translucent play badge fading in on hover
+        if self._hover_t > 0.05:
+            p.setOpacity(min(0.95, self._hover_t))
+            play_r = QRect(mr.center().x() - 20, mr.center().y() - 22, 40, 40)
+            p.setPen(QPen(QColor(56, 189, 248, 190), 1.5))
+            p.setBrush(QColor(12, 16, 28, 210))
+            p.drawEllipse(play_r)
+            p.drawPixmap(play_r.left() + 12, play_r.top() + 11, SvgIconCache.pixmap("play", "#38BDF8", 18, dpr))
+            p.setOpacity(1.0)
 
         # Bottom gradient scrim (dynamic QFontMetrics height for DPI safety)
         title_font = make_font(10.5, QFont.Weight.DemiBold)
         badge_font = make_font(8.5, QFont.Weight.Medium)
         fm_title = QFontMetrics(title_font)
         fm_badge = QFontMetrics(badge_font)
-        scrim_h = max(50, fm_title.height() + fm_badge.height() + 18)
+        scrim_h = max(58, fm_title.height() + fm_badge.height() + 26)
         scrim_rect = QRect(mr.left(), mr.bottom() - scrim_h + 1, mr.width(), scrim_h)
         scrim_grad = QLinearGradient(0, scrim_rect.top(), 0, scrim_rect.bottom())
         scrim_grad.setColorAt(0.0, QColor(0, 0, 0, 0))
-        scrim_grad.setColorAt(1.0, QColor(13, 16, 23, 224))
+        scrim_grad.setColorAt(0.45, QColor(10, 12, 20, 145))
+        scrim_grad.setColorAt(1.0, QColor(8, 10, 16, 242))
         p.fillRect(scrim_rect, scrim_grad)
 
         # Line 1: Single-line elided title
@@ -506,18 +517,18 @@ class WallpaperCard(QWidget):
         p.setOpacity(1.0)
         p.restore()
 
-        # Crisp 1px card border (2px sky cyan when active)
+        # Crisp 1px card border (glows cyan when hovered or active)
         if self._active:
             p.setPen(QPen(QColor(TOKENS["accent_primary"]), 2))
         else:
             idle_c = QColor(TOKENS["border_subtle"])
-            hov_c = QColor(TOKENS["border_hover"])
+            hov_c = QColor(TOKENS["accent_primary"])
             mix = QColor(
                 int(idle_c.red() + (hov_c.red() - idle_c.red()) * self._hover_t),
                 int(idle_c.green() + (hov_c.green() - idle_c.green()) * self._hover_t),
                 int(idle_c.blue() + (hov_c.blue() - idle_c.blue()) * self._hover_t),
             )
-            p.setPen(QPen(mix, 1))
+            p.setPen(QPen(mix, 1.5 if self._hover_t > 0.25 else 1))
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawRoundedRect(mr, 10, 10)
 
@@ -534,7 +545,7 @@ class _NavButton(QAbstractButton):
         self.setCheckable(True)
         self.setFixedHeight(40)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setToolTip(label)
 
     def set_expanded(self, expanded: bool) -> None:
@@ -557,20 +568,24 @@ class _NavButton(QAbstractButton):
         r = self.rect()
 
         if self.isChecked():
-            p.setBrush(QColor(TOKENS["bg_nav_checked"]))
+            grad = QLinearGradient(0, 0, r.width(), 0)
+            grad.setColorAt(0.0, QColor(56, 189, 248, 36))
+            grad.setColorAt(1.0, QColor(168, 85, 247, 18))
+            p.setBrush(grad)
+            p.setPen(QPen(QColor(56, 189, 248, 65), 1))
         elif self._hovered:
             p.setBrush(QColor(TOKENS["bg_drawer"]))
+            p.setPen(Qt.PenStyle.NoPen)
         else:
             p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.drawRoundedRect(r, 6, 6)
+            p.setPen(Qt.PenStyle.NoPen)
+        p.drawRoundedRect(r.adjusted(0, 1, 0, -1), 8, 8)
+        if self.isChecked():
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(TOKENS["accent_primary"]))
+            p.drawRoundedRect(QRect(2, 10, 3, r.height() - 20), 1.5, 1.5)
 
-        if self.hasFocus():
-            p.setPen(QPen(QColor(TOKENS["accent_primary"]), 2))
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawRoundedRect(r.adjusted(1, 1, -1, -1), 6, 6)
-
-        icon_col = TOKENS["text_primary"] if self.isChecked() else TOKENS["text_secondary"]
+        icon_col = TOKENS["accent_primary"] if self.isChecked() else TOKENS["text_secondary"]
         pm = SvgIconCache.pixmap(self._icon_name, icon_col, 18, self.devicePixelRatioF() or 1.0)
         p.drawPixmap(11, (r.height() - 18) // 2, pm)
 
@@ -720,29 +735,26 @@ class NavigationRail(QFrame):
 
     def paintEvent(self, event) -> None:  # noqa: N802
         super().paintEvent(event)
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(TOKENS["accent_primary"]))
-        p.drawRoundedRect(QRect(4, int(round(self._pill_y)), 3, 20), 1.5, 1.5)
 
 
 class NowPlayingBar(QFrame):
-    """56px docked transport & live telemetry bar."""
+    """58px docked transport & live telemetry bar."""
 
     pause_toggled = Signal()
     volume_changed = Signal(int)
     mute_toggled = Signal()
     speed_cycled = Signal(float)
     route_clicked = Signal()
+    customize_clicked = Signal()
 
     SPEEDS = [0.5, 1.0, 1.5, 2.0]
 
     def __init__(self, initial_volume: int = 0, initial_speed: float = 1.0, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setFixedHeight(56)
+        self.setFixedHeight(58)
         self.setStyleSheet(
-            f"NowPlayingBar {{ background-color: {TOKENS['bg_chrome']}; border-top: 1px solid {TOKENS['border_subtle']}; }}"
+            f"NowPlayingBar {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #141620, stop:0.5 #171925, stop:1 #141620); "
+            f"border-top: 1px solid #2A3042; }}"
         )
         self._paused = False
         self._muted = initial_volume == 0
@@ -753,10 +765,12 @@ class NowPlayingBar(QFrame):
         layout.setContentsMargins(20, 8, 20, 8)
         layout.setSpacing(12)
 
-        # Left zone: 36x36 mini thumb + title + routing pill
+        # Left zone: 38x38 mini thumb + title + routing pill
         self._thumb_lbl = QLabel()
-        self._thumb_lbl.setFixedSize(36, 36)
-        self._thumb_lbl.setStyleSheet(f"background-color: {TOKENS['bg_card']}; border-radius: 6px;")
+        self._thumb_lbl.setFixedSize(38, 38)
+        self._thumb_lbl.setStyleSheet(
+            f"background-color: {TOKENS['bg_card']}; border: 1px solid {TOKENS['border_subtle']}; border-radius: 7px;"
+        )
         layout.addWidget(self._thumb_lbl)
 
         id_col = QVBoxLayout()
@@ -807,7 +821,19 @@ class NowPlayingBar(QFrame):
         self._btn_speed.clicked.connect(self._cycle_speed)
         layout.addWidget(self._btn_speed)
 
-        layout.addSpacing(12)
+        self._btn_customize = QPushButton("Customize")
+        self._btn_customize.setFixedHeight(28)
+        self._btn_customize.setFont(make_font(8.5, QFont.Weight.DemiBold))
+        self._btn_customize.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._btn_customize.setIcon(SvgIconCache.icon("sliders-h", TOKENS["accent_primary"], 13))
+        self._btn_customize.setStyleSheet(
+            f"QPushButton {{ background-color: {TOKENS['bg_pill']}; color: {TOKENS['text_primary']}; border: 1px solid {TOKENS['border_subtle']}; border-radius: 10px; padding: 0 10px; }}"
+            f"QPushButton:hover {{ background-color: {TOKENS['bg_hover']}; border-color: {TOKENS['accent_primary']}; }}"
+        )
+        self._btn_customize.clicked.connect(self.customize_clicked.emit)
+        layout.addWidget(self._btn_customize)
+
+        layout.addSpacing(8)
 
         # Right zone: status dot + LIVE / PAUSED label
         self._dot_widget = QWidget()

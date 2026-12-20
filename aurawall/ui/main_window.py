@@ -61,7 +61,7 @@ from aurawall.ui.pages import (
     MonitorTopologyPage,
     SettingsPage,
 )
-from aurawall.ui.theme import GLOBAL_QSS, TOKENS, make_font
+from aurawall.ui.theme import GLOBAL_QSS, SvgIconCache, TOKENS, make_font
 from aurawall.ui.thumbnails import ThumbnailService
 from aurawall.ui.tray import create_app_icon
 from aurawall.ui.widgets import NavigationRail, NowPlayingBar, ToastBanner
@@ -70,43 +70,62 @@ from aurawall.ui.widgets import NavigationRail, NowPlayingBar, ToastBanner
 class ScreenPickerDialog(QDialog):
     """Multi-monitor chooser shown when applying a wallpaper with 2+ connected screens."""
 
-    def __init__(self, item: WallpaperItem, screens: list, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        item: WallpaperItem,
+        screens: list,
+        parent: QWidget | None = None,
+        thumb: "QPixmap | None" = None,
+    ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Select Target Screen")
-        self.setMinimumWidth(420)
+        self.setMinimumWidth(460)
         self.setModal(True)
         self.chosen_layout: MonitorLayout = MonitorLayout.PER_DISPLAY
         self.chosen_target: str = "ALL"
         self.chosen_label: str = "All Monitors"
 
         self.setStyleSheet(
-            f"QDialog {{ background: {TOKENS['bg_chrome']}; color: {TOKENS['text_primary']}; border: 1px solid {TOKENS['border_subtle']}; }}"
+            f"QDialog {{ background: {TOKENS['bg_chrome']}; color: {TOKENS['text_primary']}; border: 1px solid rgba(56, 189, 248, 0.25); }}"
         )
         root = QVBoxLayout(self)
         root.setContentsMargins(20, 18, 20, 18)
         root.setSpacing(12)
 
-        hdr = QLabel("Choose Screen for Wallpaper")
+        hdr_row = QHBoxLayout()
+        hdr_row.setSpacing(12)
+        if thumb is not None and not thumb.isNull():
+            t_lbl = QLabel()
+            t_lbl.setFixedSize(96, 54)
+            t_lbl.setPixmap(thumb.scaled(96, 54, Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation))
+            t_lbl.setStyleSheet(f"border-radius: 6px; border: 1px solid {TOKENS['border_subtle']};")
+            hdr_row.addWidget(t_lbl)
+        h_col = QVBoxLayout()
+        h_col.setSpacing(2)
+        hdr = QLabel("Choose Display Target")
         hdr.setFont(make_font(12.5, QFont.Weight.Bold))
-        sub = QLabel(f"Select which monitor should display \"{item.title}\":")
+        sub = QLabel(f"Where should \"{item.title}\" be displayed?")
         sub.setFont(make_font(9.2))
         sub.setWordWrap(True)
         sub.setStyleSheet(f"color: {TOKENS['text_secondary']};")
-        root.addWidget(hdr)
-        root.addWidget(sub)
+        h_col.addWidget(hdr)
+        h_col.addWidget(sub)
+        hdr_row.addLayout(h_col, stretch=1)
+        root.addLayout(hdr_row)
 
         btn_qss = (
             f"QPushButton {{ background: {TOKENS['bg_card']}; color: {TOKENS['text_primary']}; "
             f"border: 1px solid {TOKENS['border_subtle']}; border-radius: 10px; padding: 10px 14px; text-align: left; }}"
-            f"QPushButton:hover {{ background: {TOKENS['bg_hover']}; border-color: {TOKENS['accent_primary']}; }}"
+            f"QPushButton:hover {{ background: {TOKENS['bg_selected']}; border-color: {TOKENS['accent_primary']}; }}"
         )
 
         for idx, scr in enumerate(screens, start=1):
             g = scr.geometry()
-            btn = QPushButton(f"Screen {idx}  •  {scr.name()}   ({g.width()}×{g.height()})")
+            btn = QPushButton(f"  Screen {idx}  •  {scr.name()}   ({g.width()}×{g.height()})")
             btn.setFont(make_font(9.5, QFont.Weight.DemiBold))
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.setStyleSheet(btn_qss)
+            btn.setIcon(SvgIconCache.icon("monitor", TOKENS["accent_primary"], 16))
             btn.clicked.connect(
                 lambda _=False, sname=scr.name(), num=idx: self._pick(
                     MonitorLayout.PER_DISPLAY, sname, f"Screen {num} ({sname})"
@@ -278,6 +297,7 @@ class MainWindow(QMainWindow):
         self.now_playing.mute_toggled.connect(self._toggle_mute)
         self.now_playing.speed_cycled.connect(self.manager.set_speed)
         self.now_playing.route_clicked.connect(lambda: self._switch_page(6))
+        self.now_playing.customize_clicked.connect(self._open_active_customize)
 
         self.customize_drawer.closed.connect(self._on_drawer_closed)
         self.toast.action_clicked.connect(self._on_toast_undo)
@@ -366,7 +386,7 @@ class MainWindow(QMainWindow):
         target, route_label = self.monitors_page.current_target()
         screens = self.manager.list_screens()
         if ask_screen and len(screens) > 1:
-            picker = ScreenPickerDialog(item, screens, parent=self)
+            picker = ScreenPickerDialog(item, screens, parent=self, thumb=self.thumbs.get_or_request(item))
             if picker.exec() != QDialog.DialogCode.Accepted:
                 return
             target = picker.chosen_target
@@ -410,6 +430,12 @@ class MainWindow(QMainWindow):
         elif self._rail_before_drawer is None:
             self._rail_before_drawer = self.rail.is_expanded()
         self.customize_drawer.open_for(item)
+
+    def _open_active_customize(self) -> None:
+        active = self.manager.active_wallpaper_items()
+        target = active[0] if active else (self.library[0] if self.library else None)
+        if target is not None:
+            self._open_customize(target)
 
     def _open_details(self, item: WallpaperItem) -> None:
         dlg = WallpaperDetailsDialog(item, self.db, self.thumbs, self)

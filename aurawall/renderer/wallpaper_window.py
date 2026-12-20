@@ -15,7 +15,7 @@ from PySide6.QtMultimedia import QAudioOutput, QMediaDevices, QMediaPlayer
 from PySide6.QtMultimediaWidgets import QVideoWidget
 from PySide6.QtWidgets import QGraphicsBlurEffect, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
-from aurawall.config import get_config_dir, resolve_ffmpeg_exe
+from aurawall.config import get_media_cache_dir, resolve_ffmpeg_exe
 from aurawall.models import (
     ScalingMode,
     VisualFilterSettings,
@@ -27,17 +27,16 @@ from aurawall.models import (
 logger = logging.getLogger(__name__)
 
 
-def get_transcode_cache_path(path: Path) -> Path:
-    """Return deterministic H.264/AAC cache MP4 path for incompatible video codecs."""
+def get_transcode_cache_path(path: Path, ext: str = ".mp4") -> Path:
+    """Return deterministic cache path (.webm for fast AV1+Opus remux, .mp4 for H.264/AAC)."""
     try:
         st = path.stat()
         key_raw = f"{path.resolve()}|{st.st_size}|{st.st_mtime_ns}"
     except OSError:
         key_raw = str(path)
     digest = hashlib.sha256(key_raw.encode("utf-8", errors="ignore")).hexdigest()[:16]
-    cache_dir = get_config_dir() / "cache" / "transcoded"
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    return cache_dir / f"{digest}.mp4"
+    cache_dir = get_media_cache_dir("transcoded")
+    return cache_dir / f"{digest}{ext}"
 
 
 class _TranscodeSignals(QObject):
@@ -46,49 +45,63 @@ class _TranscodeSignals(QObject):
 
 
 class _VideoTranscodeTask(QRunnable):
-    def __init__(self, ffmpeg_exe: str, src: Path, dst: Path) -> None:
+    def __init__(
+        self,
+        ffmpeg_exe: str,
+        src: Path,
+        dst_mp4: Path,
+        dst_webm: Path | None = None,
+        fast_av1_webm: bool = False,
+    ) -> None:
         super().__init__()
         self.ffmpeg_exe = ffmpeg_exe
         self.src = src
-        self.dst = dst
+        self.dst = dst_mp4
+        self.dst_webm = dst_webm
+        self.fast_av1_webm = fast_av1_webm
         self.signals = _TranscodeSignals()
 
     def run(self) -> None:
+        flags = subprocess.CREATE_NO_WINDOW if hasattr(subprocess, "CREATE_NO_WINDOW") else 0
+
+        # Fast path for 4K/long AV1 videos: copy AV1 video stream untouched (~2s) + transcode audio to Opus
+        if self.fast_av1_webm and self.dst_webm is not None:
+            tmp_w = self.dst_webm.with_suffix(".tmp.webm")
+            try:
+                cmd_webm = [
+                    self.ffmpeg_exe, "-y", "-i", str(self.src),
+                    "-map", "0:v:0", "-map", "0:a:0?",
+                    "-c:v", "copy", "-c:a", "libopus", "-b:a", "128k",
+                    str(tmp_w),
+                ]
+                res_w = subprocess.run(
+                    cmd_webm, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                    text=True, timeout=60, creationflags=flags,
+                )
+                if res_w.returncode == 0 and tmp_w.exists() and tmp_w.stat().st_size > 1024:
+                    tmp_w.replace(self.dst_webm)
+                    self.signals.finished.emit(str(self.dst_webm))
+                    return
+            except Exception:
+                pass
+            finally:
+                if tmp_w.exists():
+                    tmp_w.unlink(missing_ok=True)
+
+        # Fallback: full H.264/AAC compatibility encode (capped at 1080p width for older GPUs)
         tmp = self.dst.with_suffix(".tmp.mp4")
         try:
-            flags = subprocess.CREATE_NO_WINDOW if hasattr(subprocess, "CREATE_NO_WINDOW") else 0
             cmd = [
-                self.ffmpeg_exe,
-                "-y",
-                "-i",
-                str(self.src),
-                "-map",
-                "0:v:0",
-                "-map",
-                "0:a:0?",
-                "-c:v",
-                "libx264",
-                "-preset",
-                "veryfast",
-                "-crf",
-                "19",
-                "-pix_fmt",
-                "yuv420p",
-                "-c:a",
-                "aac",
-                "-b:a",
-                "160k",
-                "-movflags",
-                "+faststart",
-                str(tmp),
+                self.ffmpeg_exe, "-y", "-i", str(self.src),
+                "-map", "0:v:0", "-map", "0:a:0?",
+                "-vf", "scale='min(1920,iw)':-2",
+                "-c:v", "libx264", "-preset", "ultrafast", "-crf", "20",
+                "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k",
+                "-movflags", "+faststart", str(tmp),
             ]
             res = subprocess.run(
-                cmd,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.PIPE,
-                text=True,
-                timeout=120,
-                creationflags=flags,
+                cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                text=True, timeout=300, creationflags=flags,
             )
             if res.returncode == 0 and tmp.exists() and tmp.stat().st_size > 1024:
                 tmp.replace(self.dst)
@@ -333,16 +346,17 @@ class WallpaperWindow(QWidget):
         if not self._paused:
             self._player.play()
 
-    def _start_ffmpeg_transcode(self, src: Path, dst: Path) -> bool:
+    def _start_ffmpeg_transcode(self, src: Path, dst_mp4: Path, fast_av1_webm: bool = False) -> bool:
         ffmpeg_exe = resolve_ffmpeg_exe()
         if not ffmpeg_exe or self._tried_transcode:
             return False
         self._tried_transcode = True
         self._show_error_label(
-            f"Optimizing {src.name} for smooth desktop playback & audio (one-time cache)...",
+            f"Preparing {src.name} for smooth desktop playback & audio...",
             is_info=True,
         )
-        task = _VideoTranscodeTask(ffmpeg_exe, src, dst)
+        dst_webm = get_transcode_cache_path(src, ext=".webm") if fast_av1_webm else None
+        task = _VideoTranscodeTask(ffmpeg_exe, src, dst_mp4, dst_webm=dst_webm, fast_av1_webm=fast_av1_webm)
         task.setAutoDelete(False)
         task.signals.finished.connect(self._on_transcode_finished)
         task.signals.failed.connect(self._on_transcode_failed)
@@ -354,8 +368,13 @@ class WallpaperWindow(QWidget):
         self._transcode_task = None
         if self._closed:
             return
-        logger.info("Transcoded compatible MP4 ready: %s", cached_path_str)
-        self._start_qt_video_player(Path(cached_path_str))
+        cached_path = Path(cached_path_str)
+        logger.info("Prepared compatible video cache ready: %s", cached_path_str)
+        if cached_path.suffix.lower() == ".webm" and HAS_WEBENGINE:
+            self._tried_web_video_fallback = True
+            self._start_web_video_player(cached_path)
+            return
+        self._start_qt_video_player(cached_path)
 
     def _on_transcode_failed(self, err: str) -> None:
         self._transcode_task = None
@@ -437,7 +456,14 @@ if (!{("true" if self._paused else "false")}) {{
         path = Path(self.item.path)
 
         if wtype == WallpaperType.VIDEO:
-            cached = get_transcode_cache_path(path)
+            cached_webm = get_transcode_cache_path(path, ext=".webm")
+            if cached_webm.exists() and cached_webm.stat().st_size > 1024 and HAS_WEBENGINE:
+                self._tried_transcode = True
+                self._tried_web_video_fallback = True
+                self._start_web_video_player(cached_webm)
+                return
+
+            cached = get_transcode_cache_path(path, ext=".mp4")
             if cached.exists() and cached.stat().st_size > 1024:
                 self._tried_transcode = True
                 self._start_qt_video_player(cached)
@@ -448,7 +474,8 @@ if (!{("true" if self._paused else "false")}) {{
                 ".avi", ".flv", ".ts", ".3gp", ".mpg", ".mpeg"
             }
             if needs_transcode:
-                if self._start_ffmpeg_transcode(path, cached):
+                fast_av1 = codec_hint == "av1" and HAS_WEBENGINE
+                if self._start_ffmpeg_transcode(path, cached, fast_av1_webm=fast_av1):
                     return
                 if codec_hint == "av1" and HAS_WEBENGINE and path.suffix.lower() in {".mp4", ".m4v", ".webm"}:
                     self._tried_web_video_fallback = True
