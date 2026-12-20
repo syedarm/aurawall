@@ -8,6 +8,7 @@ def test_builtin_wallpapers_discovered() -> None:
     items = discover_builtin_wallpapers()
     ids = {it.id for it in items}
     assert "builtin:nova_3d_reactor" in ids
+    assert "builtin:mastery_hacker" in ids
     assert "builtin:matrix_rain" in ids
     assert "builtin:aurora_waves" not in ids
     assert "builtin:cyber_grid" not in ids
