@@ -226,12 +226,13 @@ class LinuxDesktopEmbedder(DesktopEmbedder):
             overlay = LinuxDesktopIconsOverlay()
             # Use NORMAL + WindowStaysOnBottomHint (_NET_WM_STATE_BELOW), NOT DESKTOP type:
             # EWMH stacks NORMAL+BELOW strictly above DESKTOP wallpapers (including videos)
-            # and strictly below all normal app windows and panels.
+            # and strictly below all normal app windows and panels. ClickFocus allows
+            # Ctrl+A, Delete, Shift+Del, and Enter on icons without stealing focus on startup.
             overlay.setWindowFlags(
                 Qt.WindowType.FramelessWindowHint
                 | Qt.WindowType.WindowStaysOnBottomHint
-                | Qt.WindowType.WindowDoesNotAcceptFocus
             )
+            overlay.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
             overlay.setGeometry(geo)
             xid = int(overlay.winId())
             self._apply_x11_desktop_hints(xid, window_type="_NET_WM_WINDOW_TYPE_NORMAL")

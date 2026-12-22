@@ -45,6 +45,8 @@ def parse_cli_args(argv: list[str]) -> argparse.Namespace:
     )
     parser.add_argument("--pause", action="store_true", help="Pause active wallpaper playback")
     parser.add_argument("--resume", action="store_true", help="Resume active wallpaper playback")
+    parser.add_argument("--on", action="store_true", help="Turn live wallpaper ON")
+    parser.add_argument("--off", action="store_true", help="Turn live wallpaper OFF (keeps selections)")
     parser.add_argument("--screensaver", action="store_true", help="Launch fullscreen screensaver")
     parser.add_argument("--stop", action="store_true", help="Stop active wallpapers")
     parser.add_argument("--quit", action="store_true", help="Quit background wallpaper engine")
@@ -105,6 +107,10 @@ def _forward_to_running_instance(args: argparse.Namespace) -> bool:
         return send_ipc_command({"action": "pause"})
     if args.resume:
         return send_ipc_command({"action": "resume"})
+    if args.on:
+        return send_ipc_command({"action": "power", "enabled": True})
+    if args.off:
+        return send_ipc_command({"action": "power", "enabled": False})
     if args.apply:
         ok = send_ipc_command({"action": "apply", "id": args.apply, "monitor": args.monitor})
         if ok and args.setprop:
@@ -202,6 +208,8 @@ def main(argv: list[str] | None = None) -> int:
             manager.set_manual_pause(True)
         elif action == "resume":
             manager.set_manual_pause(False)
+        elif action == "power":
+            manager.set_wallpaper_enabled(bool(cmd.get("enabled", True)), library=window.library)
         elif action == "screensaver":
             start_screensaver()
         elif action == "apply":
@@ -228,19 +236,25 @@ def main(argv: list[str] | None = None) -> int:
     def sync_tray_pause(paused: bool) -> None:
         tray.action_pause.setText("Resume" if paused else "Pause")
 
+    def sync_tray_power(enabled: bool) -> None:
+        tray.action_power.setText("Turn Wallpaper OFF" if enabled else "Turn Wallpaper ON")
+
     ipc.command_received.connect(on_ipc_command)
     manager.pause_changed.connect(sync_tray_pause)
+    manager.engine_power_changed.connect(sync_tray_power)
     window.settings_page.screensaver_preview_requested.connect(start_screensaver)
     window.quit_requested.connect(quit_app)
 
     if tray_available:
         tray.action_open.triggered.connect(show_window)
+        tray.action_power.triggered.connect(window.toggle_wallpaper_power)
         tray.action_pause.triggered.connect(window.toggle_pause)
         tray.action_next.triggered.connect(window.next_wallpaper)
         tray.action_screensaver.triggered.connect(start_screensaver)
-        tray.action_stop.triggered.connect(manager.stop_all)
+        tray.action_stop.triggered.connect(lambda: window.set_wallpaper_power(False))
         tray.action_quit.triggered.connect(quit_app)
         tray.activated.connect(on_tray_activated)
+        sync_tray_power(config.wallpaper_enabled)
         tray.show()
 
     library = load_all_wallpapers(config)
@@ -248,8 +262,10 @@ def main(argv: list[str] | None = None) -> int:
         match = next((w for w in library if w.id == args.apply or w.title.lower() == args.apply.lower()), None)
         if match is not None:
             manager.apply_wallpaper(match, monitor_name=args.monitor)
-    else:
-        manager.restore_saved_wallpapers(library)
+    elif args.off:
+        manager.set_wallpaper_enabled(False, library=library)
+    elif args.on or config.wallpaper_enabled:
+        manager.set_wallpaper_enabled(True, library=library)
 
     for kv in args.setprop:
         if "=" in kv:
@@ -263,6 +279,9 @@ def main(argv: list[str] | None = None) -> int:
         start_screensaver()
 
     window.library_page.update_active_markers(config.active_wallpapers)
+    window.now_playing.set_power_ui(manager.is_wallpaper_enabled())
+    if not manager.is_wallpaper_enabled():
+        window.now_playing.set_state(False, "OFF")
     window._sync_now_playing_identity()
 
     start_min = args.minimized or config.start_minimized

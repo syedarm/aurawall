@@ -79,6 +79,8 @@ class WindowsWorkerWEmbedder(DesktopEmbedder):
         self._shell_parent: int | None = None
         self._shell_hwnd: int | None = None
         self._attached_children: list[int] = []
+        self._fallback_hwnds: list[int] = []
+        self._child_mouse_interaction: dict[int, bool] = {}
         self._child_phys_rects: dict[int, tuple[int, int, int, int]] = {}
         self._screen_name_by_hmon: dict[int, str] = {}
         self._last_mode: str = "Fallback"
@@ -121,13 +123,44 @@ class WindowsWorkerWEmbedder(DesktopEmbedder):
         if not target or not anchor or not isinstance(self._user32, ctypes.WinDLL):
             return False
         cur = anchor
-        for _ in range(64):
+        seen: set[int] = {anchor}
+        for _ in range(1024):
             cur = self._user32.GetWindow(cur, GW_HWNDNEXT)
-            if not cur:
+            if not cur or cur in seen:
                 return False
+            seen.add(cur)
             if cur == target:
                 return True
         return False
+
+    def _apply_input_passthrough(self, hwnd: int, mouse_interaction: bool) -> None:
+        """Disable hit-testing & focus capture on wallpaper HWND + Chromium child HWNDs."""
+        if not hwnd:
+            return
+        try:
+            def apply_one(target_hwnd: int) -> None:
+                ex = int(self._user32.GetWindowLongW(target_hwnd, GWL_EXSTYLE) or 0)
+                desired_ex = ex | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
+                if not mouse_interaction:
+                    desired_ex |= WS_EX_TRANSPARENT
+                else:
+                    desired_ex &= ~WS_EX_TRANSPARENT
+                if desired_ex != ex:
+                    self._user32.SetWindowLongW(target_hwnd, GWL_EXSTYLE, self._to_long(desired_ex))
+                if isinstance(self._user32, ctypes.WinDLL):
+                    self._user32.EnableWindow(target_hwnd, bool(mouse_interaction))
+
+            apply_one(hwnd)
+            if isinstance(self._user32, ctypes.WinDLL):
+                enum_child_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+                def on_child(ch: int, _lp: int) -> bool:
+                    apply_one(ch)
+                    return True
+
+                self._user32.EnumChildWindows(hwnd, enum_child_type(on_child), 0)
+        except Exception:
+            pass
 
     def _probe_workerw(self, progman: int) -> tuple[int | None, int | None, int | None, str]:
         """Locate the WorkerW or Progman surface strictly behind SHELLDLL_DefView icons."""
@@ -311,6 +344,20 @@ class WindowsWorkerWEmbedder(DesktopEmbedder):
                         )
         for child_hwnd in list(self._attached_children):
             self._ensure_child_behind_icons(child_hwnd)
+            self._apply_input_passthrough(child_hwnd, self._child_mouse_interaction.get(child_hwnd, False))
+        for fb_hwnd in list(self._fallback_hwnds):
+            if isinstance(self._user32, ctypes.WinDLL) and not self._user32.IsWindow(fb_hwnd):
+                continue
+            self._user32.SetWindowPos(
+                fb_hwnd,
+                HWND_BOTTOM,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+            )
+            self._apply_input_passthrough(fb_hwnd, self._child_mouse_interaction.get(fb_hwnd, False))
 
     def _get_physical_monitor_rect(
         self,
@@ -355,11 +402,16 @@ class WindowsWorkerWEmbedder(DesktopEmbedder):
     ) -> None:
         from PySide6.QtCore import Qt, QTimer
 
-        flags = Qt.WindowType.FramelessWindowHint | Qt.WindowType.Tool
+        flags = (
+            Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.Tool
+            | Qt.WindowType.WindowDoesNotAcceptFocus
+        )
         if not mouse_interaction:
             flags |= Qt.WindowType.WindowTransparentForInput
 
         window.setWindowFlags(flags)
+        window.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         window.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
         window.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, not mouse_interaction)
         window.setGeometry(screen_geometry)
@@ -373,14 +425,8 @@ class WindowsWorkerWEmbedder(DesktopEmbedder):
 
         parent_hwnd, shell_hwnd = self._find_workerw()
         self._workerw = parent_hwnd
-
-        ex_style = int(self._user32.GetWindowLongW(hwnd, GWL_EXSTYLE) or 0)
-        new_ex = ex_style | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
-        if not mouse_interaction:
-            new_ex |= WS_EX_TRANSPARENT
-        else:
-            new_ex &= ~WS_EX_TRANSPARENT
-        self._user32.SetWindowLongW(hwnd, GWL_EXSTYLE, self._to_long(new_ex))
+        self._child_mouse_interaction[hwnd] = bool(mouse_interaction)
+        self._apply_input_passthrough(hwnd, mouse_interaction)
 
         if parent_hwnd:
             # Convert WS_POPUP -> WS_CHILD | WS_CLIPSIBLINGS before SetParent so icons never get clipped over
@@ -411,11 +457,22 @@ class WindowsWorkerWEmbedder(DesktopEmbedder):
                 phys_h,
                 SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_NOOWNERZORDER,
             )
+            self._apply_input_passthrough(hwnd, mouse_interaction)
             if hwnd not in self._attached_children:
                 self._attached_children.append(hwnd)
             self._child_phys_rects[hwnd] = (phys_x, phys_y, phys_w, phys_h)
             self._ensure_child_behind_icons(hwnd)
-            QTimer.singleShot(150, lambda h=hwnd: self._ensure_child_behind_icons(h))
+            QTimer.singleShot(
+                150,
+                lambda h=hwnd: (
+                    self._ensure_child_behind_icons(h),
+                    self._apply_input_passthrough(h, self._child_mouse_interaction.get(h, False)),
+                ),
+            )
+            QTimer.singleShot(
+                600,
+                lambda h=hwnd: self._apply_input_passthrough(h, self._child_mouse_interaction.get(h, False)),
+            )
             logger.info("Attached wallpaper HWND=%s to %s (%s)", hwnd, parent_hwnd, self._last_mode)
         else:
             window.show()
@@ -426,7 +483,14 @@ class WindowsWorkerWEmbedder(DesktopEmbedder):
                 phys_y,
                 phys_w,
                 phys_h,
-                SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_NOOWNERZORDER,
+            )
+            self._apply_input_passthrough(hwnd, mouse_interaction)
+            if hwnd not in self._fallback_hwnds:
+                self._fallback_hwnds.append(hwnd)
+            QTimer.singleShot(
+                200,
+                lambda h=hwnd: self._apply_input_passthrough(h, self._child_mouse_interaction.get(h, False)),
             )
             logger.warning("WorkerW not found; placed HWND=%s at HWND_BOTTOM.", hwnd)
 
@@ -436,7 +500,12 @@ class WindowsWorkerWEmbedder(DesktopEmbedder):
             hwnd = int(window.winId())
             if hwnd in self._attached_children:
                 self._attached_children.remove(hwnd)
+            if hwnd in self._fallback_hwnds:
+                self._fallback_hwnds.remove(hwnd)
+            self._child_mouse_interaction.pop(hwnd, None)
             self._child_phys_rects.pop(hwnd, None)
+            if isinstance(self._user32, ctypes.WinDLL):
+                self._user32.EnableWindow(hwnd, True)
             style = int(self._user32.GetWindowLongW(hwnd, GWL_STYLE) or 0)
             self._user32.SetWindowLongW(
                 hwnd, GWL_STYLE, self._to_long((style & ~WS_CHILD & ~WS_CLIPSIBLINGS) | WS_POPUP)

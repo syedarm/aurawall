@@ -10,11 +10,12 @@ import re
 import shlex
 import shutil
 import subprocess
+import time
 from typing import Iterable
 
 from PySide6.QtCore import QFileInfo, QFileSystemWatcher, QPoint, QRect, QSize, Qt
-from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPen
-from PySide6.QtWidgets import QFileIconProvider, QInputDialog, QMenu, QWidget
+from PySide6.QtGui import QColor, QFont, QIcon, QKeyEvent, QPainter, QPen
+from PySide6.QtWidgets import QFileIconProvider, QInputDialog, QMenu, QMessageBox, QWidget
 
 logger = logging.getLogger(__name__)
 
@@ -129,12 +130,16 @@ class LinuxDesktopIconsOverlay(QWidget):
         self._desktop_dir = desktop_dir or get_xdg_desktop_dir()
         self._entries: list[DesktopIconEntry] = []
         self._rects: list[QRect] = []
-        self._selected_idx: int = -1
+        self._selected: set[int] = set()
+        self._anchor_idx: int = -1
         self._hover_idx: int = -1
+        self._drag_origin: QPoint | None = None
+        self._drag_rect: QRect = QRect()
         self._icon_provider = QFileIconProvider()
 
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+        self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.setMouseTracking(True)
 
         self._watcher = QFileSystemWatcher(self)
@@ -146,7 +151,8 @@ class LinuxDesktopIconsOverlay(QWidget):
 
     def refresh(self) -> None:
         self._entries = load_desktop_entries(self._desktop_dir, include_special=True)
-        self._selected_idx = -1
+        self._selected.clear()
+        self._anchor_idx = -1
         self._layout_grid()
         self.update()
 
@@ -188,7 +194,7 @@ class LinuxDesktopIconsOverlay(QWidget):
         p.setFont(QFont("Sans Serif", 9))
 
         for idx, (entry, rect) in enumerate(zip(self._entries, self._rects)):
-            if idx == self._selected_idx:
+            if idx in self._selected:
                 p.setBrush(QColor(56, 189, 248, 85))
                 p.setPen(QPen(QColor(56, 189, 248, 210), 1))
                 p.drawRoundedRect(rect.adjusted(2, 2, -2, -2), 8, 8)
@@ -209,28 +215,154 @@ class LinuxDesktopIconsOverlay(QWidget):
             p.setPen(QColor(245, 247, 252))
             p.drawText(text_rect, flags, entry.label)
 
+        if self._drag_origin is not None and not self._drag_rect.isEmpty():
+            p.setBrush(QColor(56, 189, 248, 48))
+            p.setPen(QPen(QColor(56, 189, 248, 200), 1))
+            p.drawRect(self._drag_rect)
+
     def _hit_test(self, pos: QPoint) -> int:
         for idx, rect in enumerate(self._rects):
             if rect.contains(pos):
                 return idx
         return -1
 
+    def select_all(self) -> None:
+        self._selected = set(range(len(self._entries)))
+        if self._entries:
+            self._anchor_idx = 0
+        self.update()
+
+    def _trash_or_delete_path(self, path: Path, permanent: bool) -> None:
+        if permanent:
+            if path.is_dir() and not path.is_symlink():
+                shutil.rmtree(path, ignore_errors=True)
+            else:
+                path.unlink(missing_ok=True)
+            return
+        gio = shutil.which("gio")
+        if gio:
+            res = subprocess.run([gio, "trash", str(path)], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            if res.returncode == 0:
+                return
+        trash_files = Path.home() / ".local" / "share" / "Trash" / "files"
+        trash_files.mkdir(parents=True, exist_ok=True)
+        dest = trash_files / path.name
+        if dest.exists():
+            dest = trash_files / f"{path.stem}_{int(time.time())}{path.suffix}"
+        shutil.move(str(path), str(dest))
+
+    def delete_selected(self, permanent: bool = False, confirm: bool = True) -> None:
+        targets = [
+            self._entries[idx]
+            for idx in sorted(self._selected)
+            if 0 <= idx < len(self._entries) and not self._entries[idx].is_special
+        ]
+        if not targets:
+            return
+        if permanent and confirm:
+            names = ", ".join(e.label for e in targets[:4])
+            if len(targets) > 4:
+                names += f" (+{len(targets) - 4} more)"
+            ans = QMessageBox.question(
+                self,
+                "Delete Permanently",
+                f"Permanently delete {len(targets)} desktop item(s)?\n\n{names}",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if ans != QMessageBox.StandardButton.Yes:
+                return
+        for entry in targets:
+            try:
+                if entry.path.exists() or entry.path.is_symlink():
+                    self._trash_or_delete_path(entry.path, permanent=permanent)
+            except OSError as exc:
+                logger.warning("Failed to remove %s: %s", entry.path, exc)
+        self.refresh()
+
     def mouseMoveEvent(self, event) -> None:  # noqa: N802
-        hit = self._hit_test(event.position().toPoint())
+        pos = event.position().toPoint()
+        if self._drag_origin is not None:
+            self._drag_rect = QRect(self._drag_origin, pos).normalized()
+            self._selected = {
+                idx for idx, rect in enumerate(self._rects) if rect.intersects(self._drag_rect)
+            }
+            self.update()
+            return
+        hit = self._hit_test(pos)
         if hit != self._hover_idx:
             self._hover_idx = hit
             self.update()
 
     def mousePressEvent(self, event) -> None:  # noqa: N802
-        hit = self._hit_test(event.position().toPoint())
-        if hit != self._selected_idx:
-            self._selected_idx = hit
+        self.setFocus(Qt.FocusReason.MouseFocusReason)
+        pos = event.position().toPoint()
+        hit = self._hit_test(pos)
+        mods = event.modifiers()
+        if event.button() == Qt.MouseButton.LeftButton:
+            if hit >= 0:
+                if mods & Qt.KeyboardModifier.ControlModifier:
+                    if hit in self._selected:
+                        self._selected.remove(hit)
+                    else:
+                        self._selected.add(hit)
+                    self._anchor_idx = hit
+                elif (mods & Qt.KeyboardModifier.ShiftModifier) and self._anchor_idx >= 0:
+                    lo, hi = min(self._anchor_idx, hit), max(self._anchor_idx, hit)
+                    self._selected = set(range(lo, hi + 1))
+                else:
+                    self._selected = {hit}
+                    self._anchor_idx = hit
+            else:
+                if not (mods & Qt.KeyboardModifier.ControlModifier):
+                    self._selected.clear()
+                self._drag_origin = pos
+                self._drag_rect = QRect(pos, pos)
+            self.update()
+        elif event.button() == Qt.MouseButton.RightButton and hit >= 0 and hit not in self._selected:
+            self._selected = {hit}
+            self._anchor_idx = hit
+            self.update()
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton and self._drag_origin is not None:
+            self._drag_origin = None
+            self._drag_rect = QRect()
             self.update()
 
     def mouseDoubleClickEvent(self, event) -> None:  # noqa: N802
         hit = self._hit_test(event.position().toPoint())
         if 0 <= hit < len(self._entries):
             self._launch_entry(self._entries[hit])
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802
+        mods = event.modifiers()
+        key = event.key()
+        if (mods & Qt.KeyboardModifier.ControlModifier) and key == Qt.Key.Key_A:
+            self.select_all()
+            event.accept()
+            return
+        if key == Qt.Key.Key_Delete:
+            permanent = bool(mods & Qt.KeyboardModifier.ShiftModifier)
+            self.delete_selected(permanent=permanent, confirm=True)
+            event.accept()
+            return
+        if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            for idx in sorted(self._selected)[:5]:
+                if 0 <= idx < len(self._entries):
+                    self._launch_entry(self._entries[idx])
+            event.accept()
+            return
+        if key == Qt.Key.Key_F5:
+            self.refresh()
+            event.accept()
+            return
+        if key == Qt.Key.Key_Escape:
+            self._selected.clear()
+            self.update()
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     def contextMenuEvent(self, event) -> None:  # noqa: N802
         hit = self._hit_test(event.position().toPoint())
@@ -244,6 +376,14 @@ class LinuxDesktopIconsOverlay(QWidget):
             entry = self._entries[hit]
             menu.addAction(f"Open '{entry.label}'", lambda e=entry: self._launch_entry(e))
             menu.addSeparator()
+        removable = any(
+            0 <= i < len(self._entries) and not self._entries[i].is_special for i in self._selected
+        )
+        if removable:
+            menu.addAction("Move to Trash (Del)", lambda: self.delete_selected(permanent=False))
+            menu.addAction("Delete Permanently (Shift+Del)", lambda: self.delete_selected(permanent=True))
+            menu.addSeparator()
+        menu.addAction("Select All (Ctrl+A)", self.select_all)
         menu.addAction("Open Terminal Here", self._open_terminal)
         menu.addAction("Create Folder...", self._create_folder)
         menu.addAction("Open Desktop Folder", lambda: self._open_path(self._desktop_dir))

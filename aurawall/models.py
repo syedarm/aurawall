@@ -198,6 +198,7 @@ class AppConfig:
     pause_on_maximized: bool = True
     pause_on_battery: bool = True
     pause_on_remote: bool = True
+    wallpaper_enabled: bool = True
     mouse_interaction: bool = False
     enable_audio_reactive: bool = True
     enable_system_stats: bool = True
@@ -237,6 +238,7 @@ class AppConfig:
             pause_on_maximized=bool(data.get("pause_on_maximized", True)),
             pause_on_battery=bool(data.get("pause_on_battery", True)),
             pause_on_remote=bool(data.get("pause_on_remote", True)),
+            wallpaper_enabled=bool(data.get("wallpaper_enabled", True)),
             mouse_interaction=bool(data.get("mouse_interaction", False)),
             enable_audio_reactive=bool(data.get("enable_audio_reactive", True)),
             enable_system_stats=bool(data.get("enable_system_stats", True)),

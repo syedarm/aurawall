@@ -741,6 +741,7 @@ class NowPlayingBar(QFrame):
     """58px docked transport & live telemetry bar."""
 
     pause_toggled = Signal()
+    power_toggled = Signal(bool)
     volume_changed = Signal(int)
     mute_toggled = Signal()
     speed_cycled = Signal(float)
@@ -757,6 +758,7 @@ class NowPlayingBar(QFrame):
             f"border-top: 1px solid #2A3042; }}"
         )
         self._paused = False
+        self._power_on = True
         self._muted = initial_volume == 0
         self._speed = initial_speed if initial_speed in self.SPEEDS else 1.0
         self._dot_color = QColor(TOKENS["status_live"])
@@ -835,6 +837,18 @@ class NowPlayingBar(QFrame):
 
         layout.addSpacing(8)
 
+        # Master Wallpaper ON / OFF Toggle (turns live desktop engine on or off cleanly)
+        self._btn_power = QPushButton("Wallpaper: ON")
+        self._btn_power.setObjectName("EnginePowerBtn")
+        self._btn_power.setCheckable(True)
+        self._btn_power.setChecked(True)
+        self._btn_power.setFixedHeight(28)
+        self._btn_power.setFont(make_font(8.5, QFont.Weight.Bold))
+        self._btn_power.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._btn_power.setToolTip("Turn live desktop wallpaper ON or OFF (keeps your selection saved)")
+        self._btn_power.toggled.connect(self.power_toggled.emit)
+        layout.addWidget(self._btn_power)
+
         # Right zone: status dot + LIVE / PAUSED label
         self._dot_widget = QWidget()
         self._dot_widget.setFixedSize(10, 10)
@@ -846,6 +860,7 @@ class NowPlayingBar(QFrame):
         self._status_lbl.setMinimumWidth(84)
         layout.addWidget(self._status_lbl)
 
+        self._refresh_power_style()
         self._refresh_transport_style()
 
     def _on_slider_changed(self, val: int) -> None:
@@ -884,13 +899,39 @@ class NowPlayingBar(QFrame):
         else:
             self._thumb_lbl.clear()
 
+    def set_power_ui(self, enabled: bool) -> None:
+        self._power_on = bool(enabled)
+        self._btn_power.blockSignals(True)
+        self._btn_power.setChecked(self._power_on)
+        self._btn_power.blockSignals(False)
+        self._refresh_power_style()
+
+    def _refresh_power_style(self) -> None:
+        if self._power_on:
+            self._btn_power.setText("Wallpaper: ON")
+            self._btn_power.setStyleSheet(
+                "QPushButton { background-color: rgba(16, 185, 129, 0.22); color: #6EE7B7; "
+                "border: 1px solid #10B981; border-radius: 14px; padding: 0 12px; }"
+                "QPushButton:hover { background-color: rgba(16, 185, 129, 0.34); color: #FFFFFF; }"
+            )
+        else:
+            self._btn_power.setText("Wallpaper: OFF")
+            self._btn_power.setStyleSheet(
+                "QPushButton { background-color: #20222B; color: #94A3B8; "
+                "border: 1px solid #3F4457; border-radius: 14px; padding: 0 12px; }"
+                "QPushButton:hover { background-color: #2A2D39; color: #F4F4F8; }"
+            )
+
     def set_state(self, paused: bool, status_text: str = "") -> None:
         self._paused = paused
-        if paused:
+        if not self._power_on or "off" in status_text.lower() or "stopped" in status_text.lower():
+            self._dot_color = QColor(TOKENS["text_muted"])
+            self._status_lbl.setText("OFF" if not self._power_on else status_text.upper())
+        elif paused:
             self._dot_color = QColor(TOKENS["status_paused"])
             self._status_lbl.setText(status_text.upper() if status_text else "PAUSED")
-        elif "error" in status_text.lower() or "stopped" in status_text.lower():
-            self._dot_color = QColor(TOKENS["text_muted"] if "stopped" in status_text.lower() else TOKENS["status_error"])
+        elif "error" in status_text.lower():
+            self._dot_color = QColor(TOKENS["status_error"])
             self._status_lbl.setText(status_text.upper())
         else:
             self._dot_color = QColor(TOKENS["status_live"])

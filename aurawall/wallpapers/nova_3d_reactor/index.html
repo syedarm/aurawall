@@ -18,6 +18,10 @@
     --text-dim: #94a3b8;
     --text-mute: #64748b;
     --hud-scale: 1.0;
+    --safe-top: 0px;
+    --safe-right: 0px;
+    --safe-bottom: 0px;
+    --safe-left: 0px;
   }
 
   * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
@@ -48,12 +52,21 @@
     display: grid;
     grid-template-rows: auto 1fr auto auto;
     gap: clamp(6px, 0.8vh, 12px);
-    padding: clamp(8px, 1.1vw, 18px) clamp(10px, 1.3vw, 22px);
+    padding:
+      calc(clamp(8px, 1.1vw, 18px) + var(--safe-top))
+      calc(clamp(10px, 1.3vw, 22px) + var(--safe-right))
+      calc(clamp(8px, 1.1vw, 18px) + var(--safe-bottom))
+      calc(clamp(10px, 1.3vw, 22px) + var(--safe-left));
     transform-origin: center center;
     transform: scale(var(--hud-scale));
     transition: opacity 0.08s ease;
   }
   #hud.hud-hidden { opacity: 0; }
+  @media (max-height: 820px) {
+    #hud { gap: 5px; }
+    .panel { padding: 6px 10px; }
+    .row-footer { padding: 4px 12px; }
+  }
 
   /* Row Definitions */
   .row-top {
@@ -1964,8 +1977,18 @@
   // ---------------------------------------------------------------------------
   // 6. Telemetry Receivers + Property Controls
   // ---------------------------------------------------------------------------
+  window.novaSetSafeInsets = function (s) {
+    if (!s || typeof s !== "object") return;
+    const r = document.documentElement.style;
+    r.setProperty("--safe-top", Math.max(0, Number(s.top || 0)) + "px");
+    r.setProperty("--safe-right", Math.max(0, Number(s.right || 0)) + "px");
+    r.setProperty("--safe-bottom", Math.max(0, Number(s.bottom || 0)) + "px");
+    r.setProperty("--safe-left", Math.max(0, Number(s.left || 0)) + "px");
+  };
+
   window.novaTelemetryUpdate = function (snap) {
     if (!snap || typeof snap !== "object") return;
+    if (snap.meta && snap.meta.safe_insets) window.novaSetSafeInsets(snap.meta.safe_insets);
     tel.hasData = true;
     const cpu = snap.cpu || {};
     const gpu = snap.gpu || {};

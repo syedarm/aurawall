@@ -239,6 +239,7 @@ class WallpaperWindow(QWidget):
         self._tried_transcode = False
         self._closed = False
 
+        self._safe_insets: dict[str, int] = {"top": 0, "right": 0, "bottom": 0, "left": 0}
         self._player: QMediaPlayer | None = None
         self._audio: QAudioOutput | None = None
         self._video_widget: QVideoWidget | None = None
@@ -248,6 +249,9 @@ class WallpaperWindow(QWidget):
         self._status_label: QLabel | None = None
         self._transcode_task: _VideoTranscodeTask | None = None
 
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, not mouse_interaction)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, False)
         self.setStyleSheet("background-color: #000000;")
 
@@ -293,6 +297,8 @@ class WallpaperWindow(QWidget):
 
     def _create_configured_webview(self, is_local: bool):
         view = QWebEngineView(self)
+        view.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        view.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
         view.setAttribute(
             Qt.WidgetAttribute.WA_TransparentForMouseEvents,
             not self._mouse_interaction,
@@ -327,6 +333,11 @@ class WallpaperWindow(QWidget):
     def _start_qt_video_player(self, path: Path) -> None:
         self._clear_status_label()
         self._video_widget = QVideoWidget(self)
+        self._video_widget.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._video_widget.setAttribute(
+            Qt.WidgetAttribute.WA_TransparentForMouseEvents,
+            not self._mouse_interaction,
+        )
         self._video_widget.setAspectRatioMode(self._qt_aspect_mode(self._scaling))
         self._layout.addWidget(self._video_widget)
 
@@ -490,6 +501,11 @@ if (!{("true" if self._paused else "false")}) {{
 
         elif wtype == WallpaperType.GIF:
             self._cover_widget = _CoverMediaWidget(scaling=self._scaling, parent=self)
+            self._cover_widget.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            self._cover_widget.setAttribute(
+                Qt.WidgetAttribute.WA_TransparentForMouseEvents,
+                not self._mouse_interaction,
+            )
             self._layout.addWidget(self._cover_widget)
 
             self._movie = QMovie(str(path), parent=self)
@@ -504,6 +520,11 @@ if (!{("true" if self._paused else "false")}) {{
                 self._show_error_label(f"Could not load image: {path.name}")
             else:
                 self._cover_widget = _CoverMediaWidget(scaling=self._scaling, parent=self)
+                self._cover_widget.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+                self._cover_widget.setAttribute(
+                    Qt.WidgetAttribute.WA_TransparentForMouseEvents,
+                    not self._mouse_interaction,
+                )
                 self._cover_widget.set_pixmap(pm)
                 self._layout.addWidget(self._cover_widget)
 
@@ -533,6 +554,7 @@ if (!{("true" if self._paused else "false")}) {{
             return
         self._webview.page().setAudioMuted(self._paused or self._volume == 0)
         self._apply_web_filters()
+        self._apply_safe_insets_js()
         if not self._web_video_mode:
             for name, val in self._initial_properties.items():
                 self.send_property(name, val)
@@ -631,11 +653,38 @@ if (!{("true" if self._paused else "false")}) {{
             else:
                 target_widget.setGraphicsEffect(None)
 
+    def set_safe_insets(self, insets: dict[str, int]) -> None:
+        self._safe_insets = {
+            "top": max(0, int(insets.get("top", 0))),
+            "right": max(0, int(insets.get("right", 0))),
+            "bottom": max(0, int(insets.get("bottom", 0))),
+            "left": max(0, int(insets.get("left", 0))),
+        }
+        self._apply_safe_insets_js()
+
+    def _apply_safe_insets_js(self) -> None:
+        if self._webview is None or not self._web_loaded or self._web_video_mode:
+            return
+        insets_js = json.dumps(self._safe_insets)
+        js = (
+            f"(() => {{ const s = {insets_js}; const r = document.documentElement;"
+            " if (r) { r.style.setProperty('--safe-top', s.top + 'px');"
+            " r.style.setProperty('--safe-right', s.right + 'px');"
+            " r.style.setProperty('--safe-bottom', s.bottom + 'px');"
+            " r.style.setProperty('--safe-left', s.left + 'px'); }"
+            " if (typeof window.novaSetSafeInsets === 'function') window.novaSetSafeInsets(s); }})()"
+        )
+        self._webview.page().runJavaScript(js)
+
     def set_mouse_interaction(self, enabled: bool) -> None:
         self._mouse_interaction = enabled
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, not enabled)
         if self._webview is not None:
             self._webview.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, not enabled)
+        if self._video_widget is not None:
+            self._video_widget.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, not enabled)
+        if self._cover_widget is not None:
+            self._cover_widget.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, not enabled)
 
     def send_property(self, name: str, value: Any) -> None:
         self._initial_properties[name] = value

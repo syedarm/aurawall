@@ -40,7 +40,7 @@ PY="$INSTALL_DIR/.venv/bin/python"
 ENTRY="$INSTALL_DIR/main.py"
 for arg in "\$@"; do
   case "\$arg" in
-    --foreground|-h|--help|--stop|--quit|--pause|--resume|--screensaver|--apply|--setprop|--restart)
+    --foreground|-h|--help|--stop|--quit|--pause|--resume|--on|--off|--screensaver|--apply|--setprop|--restart)
       exec "\$PY" "\$ENTRY" "\$@"
       ;;
   esac

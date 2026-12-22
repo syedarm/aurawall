@@ -293,6 +293,7 @@ class MainWindow(QMainWindow):
         self.monitors_page.target_changed.connect(self._on_target_changed)
 
         self.now_playing.pause_toggled.connect(self.toggle_pause)
+        self.now_playing.power_toggled.connect(self.set_wallpaper_power)
         self.now_playing.volume_changed.connect(self._on_volume_changed)
         self.now_playing.mute_toggled.connect(self._toggle_mute)
         self.now_playing.speed_cycled.connect(self.manager.set_speed)
@@ -304,6 +305,8 @@ class MainWindow(QMainWindow):
 
         self.manager.status_changed.connect(self._on_status_changed)
         self.manager.pause_changed.connect(self._on_pause_changed)
+        self.manager.engine_power_changed.connect(self._on_power_changed)
+        self.now_playing.set_power_ui(self.manager.is_wallpaper_enabled())
 
     def _register_shortcuts(self) -> None:
         sc_space = QShortcut(QKeySequence(Qt.Key.Key_Space), self)
@@ -573,6 +576,21 @@ class MainWindow(QMainWindow):
 
     def toggle_pause(self) -> None:
         self.manager.set_manual_pause(not self.manager.is_paused())
+
+    def set_wallpaper_power(self, enabled: bool) -> None:
+        self.manager.set_wallpaper_enabled(enabled, library=self.library)
+        if hasattr(self, "toast"):
+            self.toast.show_message("Live Wallpaper turned ON" if enabled else "Live Wallpaper turned OFF")
+
+    def toggle_wallpaper_power(self) -> None:
+        self.set_wallpaper_power(not self.manager.is_wallpaper_enabled())
+
+    def _on_power_changed(self, enabled: bool) -> None:
+        self.now_playing.set_power_ui(enabled)
+        self.now_playing.set_state(self.manager.is_paused(), "LIVE" if enabled else "OFF")
+        self.library_page.update_active_markers(self.manager.config.active_wallpapers)
+        self.library_page.refresh_kpis()
+        self._sync_now_playing_identity()
 
     def next_wallpaper(self) -> None:
         if not self.library:

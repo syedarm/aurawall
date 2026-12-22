@@ -394,3 +394,89 @@ def test_hacker_themes_thumbs_home_surface_and_restart_cli(tmp_path: Path) -> No
     args = parse_cli_args(["--restart"])
     assert args.restart is True
     assert _forward_to_running_instance(args) is False
+
+
+def test_desktop_input_passthrough_safe_insets_and_power_toggle(tmp_path: Path, monkeypatch) -> None:
+    from types import SimpleNamespace
+    from PySide6.QtGui import QKeyEvent
+    from PySide6.QtCore import QEvent, Qt
+    from aurawall.app import parse_cli_args
+    from aurawall.ui.linux_icons_overlay import LinuxDesktopIconsOverlay
+    from aurawall.ui.widgets import NowPlayingBar
+
+    app = _ensure_app()
+
+    # 1. Windows embedder disables input capture & focus on attach (never steals Ctrl+A / Shift+Del)
+    emb = WindowsWorkerWEmbedder()
+    mock_u32 = MagicMock()
+    mock_u32.FindWindowW.return_value = 0
+    mock_u32.GetWindowLongW.return_value = 0
+    emb._user32 = mock_u32
+    w = QWidget()
+    emb.attach(w, QRect(0, 0, 800, 600), mouse_interaction=False)
+    assert bool(w.windowFlags() & Qt.WindowType.WindowDoesNotAcceptFocus)
+    assert bool(w.windowFlags() & Qt.WindowType.WindowTransparentForInput)
+    assert w.focusPolicy() == Qt.FocusPolicy.NoFocus
+    assert w.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents) is True
+    emb.detach(w)
+
+    # 2. Linux XFCE Desktop Icons overlay supports Ctrl+A & Shift+Delete cleanly
+    desk = tmp_path / "DeskTest"
+    desk.mkdir()
+    f1 = desk / "temp_file.txt"
+    f2 = desk / "folder_a"
+    f1.write_text("x", encoding="utf-8")
+    f2.mkdir()
+    overlay = LinuxDesktopIconsOverlay(desktop_dir=desk)
+    overlay.resize(1280, 720)
+    overlay.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier))
+    assert len(overlay._selected) == len(overlay._entries)
+    overlay.delete_selected(permanent=True, confirm=False)
+    assert not f1.exists() and not f2.exists()
+    # Special Home & Trash entries remain intact
+    assert any(e.is_special == "home" for e in overlay._entries)
+    overlay.close()
+
+    # 3. Screen taskbar safe insets calculation (Windows bottom taskbar vs Linux top panel)
+    s_win = SimpleNamespace(
+        name=lambda: "DP-1",
+        geometry=lambda: QRect(0, 0, 1920, 1080),
+        availableGeometry=lambda: QRect(0, 0, 1920, 1032),
+    )
+    insets = WallpaperManager._screen_safe_insets([s_win], "DP-1")
+    assert insets == {"top": 0, "right": 0, "bottom": 48, "left": 0}
+
+    # 4. Wallpaper ON / OFF master toggle preserves active_wallpapers and restores cleanly
+    monkeypatch.setattr("aurawall.renderer.manager.save_config", lambda cfg: tmp_path / "cfg.json")
+    item = discover_builtin_wallpapers()[0]
+    cfg = AppConfig(wallpaper_enabled=True)
+    mock_emb = MagicMock()
+    mock_emb.is_remote_session.return_value = False
+    mock_emb.occluded_monitors.return_value = set()
+    mgr = WallpaperManager(mock_emb, cfg)
+    monkeypatch.setattr(mgr, "list_screens", lambda: [s_win])
+
+    mgr.apply_wallpaper(item, monitor_name="DP-1")
+    assert len(mgr._windows) == 1
+    assert cfg.active_wallpapers.get("DP-1") == item.id
+
+    mgr.set_wallpaper_enabled(False, library=[item])
+    assert cfg.wallpaper_enabled is False
+    assert len(mgr._windows) == 0
+    # Selection is preserved while OFF!
+    assert cfg.active_wallpapers.get("DP-1") == item.id
+
+    mgr.set_wallpaper_enabled(True, library=[item])
+    assert cfg.wallpaper_enabled is True
+    assert len(mgr._windows) == 1
+    mgr.shutdown()
+
+    bar = NowPlayingBar()
+    bar.set_power_ui(False)
+    assert bar._btn_power.text() == "Wallpaper: OFF"
+    bar.set_power_ui(True)
+    assert bar._btn_power.text() == "Wallpaper: ON"
+    bar.close()
+
+    assert parse_cli_args(["--on"]).on is True
+    assert parse_cli_args(["--off"]).off is True

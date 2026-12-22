@@ -34,6 +34,7 @@ class WallpaperManager(QObject):
 
     status_changed = Signal(str)
     pause_changed = Signal(bool)
+    engine_power_changed = Signal(bool)
     telemetry_snapshot = Signal(dict)
 
     def __init__(self, embedder: DesktopEmbedder, config: AppConfig) -> None:
@@ -70,6 +71,31 @@ class WallpaperManager(QObject):
             rect = rect.united(screen.geometry())
         return rect
 
+    @staticmethod
+    def _screen_safe_insets(screens: list[QScreen], monitor_name: str) -> dict[str, int]:
+        """Compute taskbar / panel inset margins from QScreen.availableGeometry()."""
+        if not screens:
+            return {"top": 0, "right": 0, "bottom": 0, "left": 0}
+        if monitor_name == SPAN_KEY:
+            top = right = bottom = left = 0
+            for scr in screens:
+                sg = scr.geometry()
+                ag = getattr(scr, "availableGeometry", scr.geometry)()
+                top = max(top, max(0, ag.top() - sg.top()))
+                right = max(right, max(0, sg.right() - ag.right()))
+                bottom = max(bottom, max(0, sg.bottom() - ag.bottom()))
+                left = max(left, max(0, ag.left() - sg.left()))
+            return {"top": top, "right": right, "bottom": bottom, "left": left}
+        scr = next((s for s in screens if s.name() == monitor_name), screens[0])
+        sg = scr.geometry()
+        ag = getattr(scr, "availableGeometry", scr.geometry)()
+        return {
+            "top": max(0, ag.top() - sg.top()),
+            "right": max(0, sg.right() - ag.right()),
+            "bottom": max(0, sg.bottom() - ag.bottom()),
+            "left": max(0, ag.left() - sg.left()),
+        }
+
     def apply_wallpaper(
         self,
         item: WallpaperItem,
@@ -80,6 +106,10 @@ class WallpaperManager(QObject):
         if not screens:
             self.status_changed.emit("No displays detected.")
             return
+
+        if not self.config.wallpaper_enabled:
+            self.config.wallpaper_enabled = True
+            self.engine_power_changed.emit(True)
 
         layout = MonitorLayout(self.config.monitor_layout)
         scaling = ScalingMode(self.config.scaling_mode)
@@ -98,6 +128,7 @@ class WallpaperManager(QObject):
                 initial_properties=initial_props,
                 mouse_interaction=self.config.mouse_interaction,
             )
+            win.set_safe_insets(self._screen_safe_insets(screens, SPAN_KEY))
             self.embedder.attach(
                 win,
                 span_rect,
@@ -140,6 +171,7 @@ class WallpaperManager(QObject):
                 initial_properties=initial_props,
                 mouse_interaction=self.config.mouse_interaction,
             )
+            win.set_safe_insets(self._screen_safe_insets(screens, sname))
             self.embedder.attach(
                 win,
                 screen.geometry(),
@@ -163,11 +195,12 @@ class WallpaperManager(QObject):
                     self._on_telemetry_snapshot(latest)
                 self._telemetry.request_async()
 
-    def stop_monitor(self, monitor_name: str) -> None:
+    def stop_monitor(self, monitor_name: str, clear_saved: bool = True) -> None:
         win = self._windows.pop(monitor_name, None)
         if win is not None:
             self.embedder.detach(win)
-        self.config.active_wallpapers.pop(monitor_name, None)
+        if clear_saved:
+            self.config.active_wallpapers.pop(monitor_name, None)
 
     def stop_wallpaper_id(self, wallpaper_id: str) -> None:
         stopped_any = False
@@ -179,12 +212,34 @@ class WallpaperManager(QObject):
             save_config(self.config)
             self.status_changed.emit("Stopped removed wallpaper.")
 
-    def stop_all(self, save: bool = True) -> None:
+    def stop_all(self, save: bool = True, clear_saved: bool = True) -> None:
         for sname in list(self._windows.keys()):
-            self.stop_monitor(sname)
+            self.stop_monitor(sname, clear_saved=clear_saved)
         if save:
             save_config(self.config)
             self.status_changed.emit("All wallpapers stopped.")
+
+    def is_wallpaper_enabled(self) -> bool:
+        return bool(self.config.wallpaper_enabled)
+
+    def set_wallpaper_enabled(self, enabled: bool, library: list[WallpaperItem] | None = None) -> None:
+        target = bool(enabled)
+        self.config.wallpaper_enabled = target
+        if not target:
+            # Suspend all live wallpaper windows cleanly while preserving chosen monitors
+            self.stop_all(save=True, clear_saved=False)
+            self.engine_power_changed.emit(False)
+            self.status_changed.emit("Stopped (Live Wallpaper OFF)")
+            return
+
+        save_config(self.config)
+        self.engine_power_changed.emit(True)
+        if library:
+            if self.config.active_wallpapers:
+                self.restore_saved_wallpapers(library)
+            if not self._windows and library:
+                self.apply_wallpaper(library[0], monitor_name="ALL")
+        self.status_changed.emit("Live Wallpaper ON")
 
     def active_wallpaper_items(self) -> list[WallpaperItem]:
         seen: dict[str, WallpaperItem] = {}
@@ -364,10 +419,17 @@ class WallpaperManager(QObject):
         self.telemetry_snapshot.emit(enriched)
         if not self.config.enable_system_stats or self._is_effectively_paused():
             return
+        screens = self.list_screens()
         lively_payload = TelemetryEngine.to_lively_snapshot(enriched)
         for sname, win in self._windows.items():
             if win.is_web_wallpaper() and not self._is_window_paused(sname):
-                win.send_nova_telemetry(enriched)
+                insets = self._screen_safe_insets(screens, sname)
+                per_win = dict(enriched)
+                per_meta = dict(enriched.get("meta", {}))
+                per_meta["safe_insets"] = insets
+                per_win["meta"] = per_meta
+                win.set_safe_insets(insets)
+                win.send_nova_telemetry(per_win)
                 win.send_system_info(lively_payload)
 
     def _push_audio_spectrum(self) -> None:
